@@ -1,0 +1,14 @@
+data/ 
+results/ 
+__pycache__/ 
+*.pyc 
+.env 
+.venv/ 
+env/ 
+venv/ 
+checkpoints/ 
+runs/ 
+wandb/ 
+*.pt 
+*.pth 
+*.npz 

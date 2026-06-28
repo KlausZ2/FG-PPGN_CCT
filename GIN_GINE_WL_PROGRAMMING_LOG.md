@@ -291,3 +291,216 @@ WL diagnostics:
 |---|---:|---:|---:|
 | MUTAG | 0.9356 | 0.4222, 0.5778 | 0.5933, 0.4067 |
 | PTC_MR | 0.9079 | 0.5028, 0.4972 | 0.5000, 0.5000 |
+
+## Full Small-Dataset Run With 3-WL(h=0), Covariance, And Per-Class Deltas
+
+Requested follow-up: rerun MUTAG and PTC_MR with 3-WL included, report model performance, standalone k-WL/label covariance matrices, and per-class performance gains/drops.
+
+Implementation updates:
+
+- Added WL covariance matrices to each `wl_*.json` metadata file and to the Markdown report.
+- Added per-class test accuracy mean/std to `summary.csv`, `summary.json`, and the Markdown report.
+- Added per-class delta-vs-baseline table when `--mode both` is used.
+- Added a fast `3-WL(h=0)` initial ordered-triple histogram path to avoid materializing all triples.
+- Fixed an auto-cap bug: the script previously applied `max_nodes=18` whenever WL order 3 was requested. It now applies that cap only for refined exact 3-WL with `h3>0`. The final run below is full-data.
+
+Important note: this run uses `3-WL(h=0)`, not refined `3-WL(h=1)`. Full refined 3-WL on PTC_MR would be extremely slow in the current pure-Python implementation.
+
+Command:
+
+```powershell
+.venv\Scripts\python.exe scripts\train_gin_gine_wl.py --mode both --datasets MUTAG PTC_MR --epochs 100 --cv-folds 10 --cv-protocol paper --batch-size 128 --num-layers 5 --hidden-dim 32 --dropout 0.5 --lr 0.01 --lr-decay-step 50 --lr-decay-gamma 0.5 --models gin --feature-policy gin-paper --pooling auto --wl-orders 1 2 3 --h3 0 --contrastive-weight 0.1 --run-name full_gin_small2_wlcl_123wl_h0_full_paper10fold_100ep
+```
+
+Saved:
+
+```text
+results/gin_gine_wl/full_gin_small2_wlcl_123wl_h0_full_paper10fold_100ep/summary.csv
+results/gin_gine_wl/full_gin_small2_wlcl_123wl_h0_full_paper10fold_100ep/summary.json
+results/gin_gine_wl/full_gin_small2_wlcl_123wl_h0_full_paper10fold_100ep/GIN_GINE_WL_REPORT.md
+results/gin_gine_wl/full_gin_small2_wlcl_123wl_h0_full_paper10fold_100ep/wl_mutag.npz
+results/gin_gine_wl/full_gin_small2_wlcl_123wl_h0_full_paper10fold_100ep/wl_ptc_mr.npz
+```
+
+Overall performance:
+
+| Dataset | Baseline | GIN + WLCL 1/2/3-WL(h=0) | Delta |
+|---|---:|---:|---:|
+| MUTAG | 87.87 +/- 8.11 | 90.45 +/- 6.80 | +2.58 |
+| PTC_MR | 61.83 +/- 5.13 | 62.78 +/- 4.52 | +0.95 |
+
+Per-class deltas:
+
+| Dataset | Class | Baseline | WLCL | Delta |
+|---|---:|---:|---:|---:|
+| MUTAG | 0 | 95.24 | 95.24 | +0.00 |
+| MUTAG | 1 | 84.10 | 87.95 | +3.85 |
+| PTC_MR | 0 | 89.55 | 96.34 | +6.79 |
+| PTC_MR | 1 | 26.79 | 20.38 | -6.42 |
+
+WL class weights:
+
+| Dataset | Class | 1-WL | 2-WL | 3-WL(h=0) |
+|---|---:|---:|---:|---:|
+| MUTAG | 0 | 0.2804 | 0.3838 | 0.3357 |
+| MUTAG | 1 | 0.3822 | 0.2620 | 0.3558 |
+| PTC_MR | 0 | 0.3060 | 0.3025 | 0.3915 |
+| PTC_MR | 1 | 0.3333 | 0.3333 | 0.3333 |
+
+## WLCL Scaler Update: No WL Effect When A Class Has No Informative WL
+
+Issue identified: the previous WLCL implementation added a small floor and normalized WL weights across orders. This meant that if all WL kernels were uninformative for a class, that class still received a uniform WLCL signal.
+
+New metric based only on the WL-label covariance matrix:
+
+```text
+C_k[a,b] = mean K_k(i,j | y_i=a, y_j=b)
+b* = argmax_{b != c} C_k[c,b]
+scaler_{c,k} = clip((C_k[c,c] - C_k[c,b*]) / (1 - C_k[c,b*]), 0, 1)
+```
+
+Interpretation:
+
+- `C_k[c,c]` is same-label structural similarity for class `c`.
+- `C_k[c,b*]` is the most confusing other-label structural similarity.
+- The numerator is the positive separation margin.
+- The denominator normalizes by the remaining possible gap to perfect same-class similarity.
+- If a WL order is not more self-similar than the hardest other class, its scaler is `0`.
+- If all scalers for a class are `0`, that class contributes no WLCL loss and is trained only by cross-entropy.
+
+The loss is now:
+
+```text
+L_WLCL = sum_{i,k} scaler_{y_i,k} L_{i,k} / sum_{i,k} scaler_{y_i,k}
+```
+
+Hard-negative thresholds are also per class and per WL order:
+
+```text
+q_hard[c,k] = quantile_0.9 { K_k(i,j) | y_i=c, y_j != c }
+```
+
+Full rerun with the new scaler:
+
+```powershell
+.venv\Scripts\python.exe scripts\train_gin_gine_wl.py --mode both --datasets MUTAG PTC_MR --epochs 100 --cv-folds 10 --cv-protocol paper --batch-size 128 --num-layers 5 --hidden-dim 32 --dropout 0.5 --lr 0.01 --lr-decay-step 50 --lr-decay-gamma 0.5 --models gin --feature-policy gin-paper --pooling auto --wl-orders 1 2 3 --h3 0 --contrastive-weight 0.1 --run-name full_gin_small2_wlcl_scaler_123wl_h0_full_paper10fold_100ep
+```
+
+Saved:
+
+```text
+results/gin_gine_wl/full_gin_small2_wlcl_scaler_123wl_h0_full_paper10fold_100ep/summary.csv
+results/gin_gine_wl/full_gin_small2_wlcl_scaler_123wl_h0_full_paper10fold_100ep/summary.json
+results/gin_gine_wl/full_gin_small2_wlcl_scaler_123wl_h0_full_paper10fold_100ep/GIN_GINE_WL_REPORT.md
+```
+
+Overall performance:
+
+| Dataset | Baseline | Scaler-WLCL 1/2/3-WL(h=0) | Delta |
+|---|---:|---:|---:|
+| MUTAG | 87.87 +/- 8.11 | 91.51 +/- 7.57 | +3.64 |
+| PTC_MR | 61.83 +/- 5.13 | 64.25 +/- 4.02 | +2.42 |
+
+Per-class deltas:
+
+| Dataset | Class | Baseline | Scaler-WLCL | Delta |
+|---|---:|---:|---:|---:|
+| MUTAG | 0 | 95.24 | 85.95 | -9.29 |
+| MUTAG | 1 | 84.10 | 94.36 | +10.26 |
+| PTC_MR | 0 | 89.55 | 94.21 | +4.66 |
+| PTC_MR | 1 | 26.79 | 26.42 | -0.38 |
+
+Class/k-WL scalers:
+
+| Dataset | Class | 1-WL | 2-WL | 3-WL(h=0) |
+|---|---:|---:|---:|---:|
+| MUTAG | 0 | 0.0630 | 0.1546 | 0.4576 |
+| MUTAG | 1 | 0.1948 | 0.0572 | 0.6852 |
+| PTC_MR | 0 | 0.1331 | 0.1540 | 0.2318 |
+| PTC_MR | 1 | 0.0000 | 0.0000 | 0.0000 |
+
+## Full h=3 Run For 1-WL, 2-WL, And 3-WL
+
+Follow-up run with all WL orders using three refinement iterations:
+
+```powershell
+.venv\Scripts\python.exe scripts\train_gin_gine_wl.py --mode both --datasets MUTAG PTC_MR --epochs 100 --cv-folds 10 --cv-protocol paper --batch-size 128 --num-layers 5 --hidden-dim 32 --dropout 0.5 --lr 0.01 --lr-decay-step 50 --lr-decay-gamma 0.5 --models gin --feature-policy gin-paper --pooling auto --wl-orders 1 2 3 --h1 3 --h2 3 --h3 3 --max-3wl-nodes 1000 --contrastive-weight 0.1 --run-name full_gin_small2_wlcl_scaler_123wl_h333_full_paper10fold_100ep
+```
+
+Saved:
+
+```text
+results/gin_gine_wl/full_gin_small2_wlcl_scaler_123wl_h333_full_paper10fold_100ep/summary.csv
+results/gin_gine_wl/full_gin_small2_wlcl_scaler_123wl_h333_full_paper10fold_100ep/summary.json
+results/gin_gine_wl/full_gin_small2_wlcl_scaler_123wl_h333_full_paper10fold_100ep/GIN_GINE_WL_REPORT.md
+results/gin_gine_wl/full_gin_small2_wlcl_scaler_123wl_h333_full_paper10fold_100ep/wl_mutag.npz
+results/gin_gine_wl/full_gin_small2_wlcl_scaler_123wl_h333_full_paper10fold_100ep/wl_ptc_mr.npz
+```
+
+Overall performance:
+
+| Dataset | Baseline | Scaler-WLCL 1/2/3-WL h=3 | Delta |
+|---|---:|---:|---:|
+| MUTAG | 87.87 +/- 8.11 | 91.53 +/- 6.08 | +3.66 |
+| PTC_MR | 61.83 +/- 5.13 | 66.50 +/- 6.67 | +4.67 |
+
+Per-class deltas:
+
+| Dataset | Class | Baseline | Scaler-WLCL | Delta |
+|---|---:|---:|---:|---:|
+| MUTAG | 0 | 95.24 | 90.71 | -4.52 |
+| MUTAG | 1 | 84.10 | 91.92 | +7.82 |
+| PTC_MR | 0 | 89.55 | 96.34 | +6.79 |
+| PTC_MR | 1 | 26.79 | 28.79 | +2.00 |
+
+Class/k-WL scalers:
+
+| Dataset | Class | 1-WL | 2-WL | 3-WL |
+|---|---:|---:|---:|---:|
+| MUTAG | 0 | 0.0630 | 0.0812 | 0.1643 |
+| MUTAG | 1 | 0.1948 | 0.0989 | 0.3948 |
+| PTC_MR | 0 | 0.1331 | 0.1743 | 0.2307 |
+| PTC_MR | 1 | 0.0000 | 0.0000 | 0.0000 |
+
+## Multi-Dataset Auto GIN/GINE Run With Covariance PNGs
+
+Follow-up request: run the same scaler-WLCL method across the GIN/GINE dataset list and generate a WL covariance matrix image for each completed dataset.
+
+Implementation updates:
+
+- Added `plot_wl_covariances(...)`, which saves one PNG per dataset with side-by-side 1-WL/2-WL/3-WL covariance heatmaps.
+- Added `--max-3wl-work` to prevent exact full 3-WL h=3 jobs from silently running into impractical multi-day/memory-scale computations.
+- Removed silent node-count truncation for 3-WL; datasets are either run on the selected full data or explicitly skipped with the reason.
+
+Command:
+
+```powershell
+.venv\Scripts\python.exe scripts\train_gin_gine_wl.py --mode both --datasets MUTAG PTC_MR PROTEINS NCI1 COLLAB IMDB-BINARY IMDB-MULTI REDDIT-BINARY REDDIT-MULTI-5K --epochs 100 --cv-folds 10 --cv-protocol paper --batch-size 128 --num-layers 5 --hidden-dim 32 --dropout 0.5 --lr 0.01 --lr-decay-step 50 --lr-decay-gamma 0.5 --models auto --feature-policy gin-paper --pooling auto --wl-orders 1 2 3 --h1 3 --h2 3 --h3 3 --max-3wl-nodes 10000 --max-3wl-work 1000000000 --contrastive-weight 0.1 --run-name all_auto_wlcl_scaler_123wl_h333_work1e9_paper10fold_100ep
+```
+
+Saved:
+
+```text
+results/gin_gine_wl/all_auto_wlcl_scaler_123wl_h333_work1e9_paper10fold_100ep/summary.csv
+results/gin_gine_wl/all_auto_wlcl_scaler_123wl_h333_work1e9_paper10fold_100ep/summary.json
+results/gin_gine_wl/all_auto_wlcl_scaler_123wl_h333_work1e9_paper10fold_100ep/GIN_GINE_WL_REPORT.md
+```
+
+Completed datasets:
+
+| Dataset | Model | Baseline | Scaler-WLCL | Delta | Covariance PNG |
+|---|---|---:|---:|---:|---|
+| MUTAG | GINE | 91.51 +/- 4.34 | 90.39 +/- 5.98 | -1.11 | `wl_cov_mutag.png` |
+| PTC_MR | GINE | 65.77 +/- 4.55 | 68.02 +/- 3.87 | +2.25 | `wl_cov_ptc_mr.png` |
+| IMDB-BINARY | GIN | 78.60 +/- 3.29 | 78.90 +/- 2.98 | +0.30 | `wl_cov_imdb_binary.png` |
+| IMDB-MULTI | GIN | 51.20 +/- 2.66 | 52.80 +/- 2.73 | +1.60 | `wl_cov_imdb_multi.png` |
+
+Skipped datasets:
+
+| Dataset | Reason |
+|---|---|
+| PROTEINS | exact 3-WL h=3 estimated sum(n^4)=345,587,241,289 > 1,000,000,000 |
+| NCI1 | exact 3-WL h=3 estimated sum(n^4)=10,546,006,873 > 1,000,000,000 |
+| COLLAB | exact 3-WL h=3 estimated sum(n^4)=2,832,577,099,310 > 1,000,000,000 |
+| REDDIT-BINARY | exact 3-WL h=3 estimated sum(n^4)=4,672,509,756,078,396 > 1,000,000,000 |
+| REDDIT-MULTI-5K | exact 3-WL h=3 estimated sum(n^4)=5,799,162,425,049,551 > 1,000,000,000 |

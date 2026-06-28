@@ -18,6 +18,10 @@ from pathlib import Path
 from typing import Iterable
 
 import numpy as np
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -69,6 +73,84 @@ def format_float(value: float, digits: int = 4) -> str:
     if value is None or not math.isfinite(float(value)):
         return "NA"
     return f"{float(value):.{digits}f}"
+
+
+def covariance_matrix(K: np.ndarray, labels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    unique = np.unique(labels)
+    cov = np.zeros((len(unique), len(unique)), dtype=float)
+    for i, label_i in enumerate(unique):
+        idx_i = np.where(labels == label_i)[0]
+        for j, label_j in enumerate(unique):
+            idx_j = np.where(labels == label_j)[0]
+            cov[i, j] = float(np.mean(K[np.ix_(idx_i, idx_j)]))
+    return unique, cov
+
+
+def matrix_block(classes: Iterable[int], matrix: Iterable[Iterable[float]]) -> str:
+    class_list = [int(item) for item in classes]
+    rows = ["     " + " ".join(f"{label:>8}" for label in class_list)]
+    for label, row in zip(class_list, matrix):
+        rows.append(f"{label:>4} " + " ".join(f"{float(value):>8.3f}" for value in row))
+    return "\n".join(rows)
+
+
+def plot_wl_covariances(covariances: dict[str, dict], dataset_name: str, out_path: Path) -> None:
+    if not covariances:
+        return
+    names = list(covariances.keys())
+    fig, axes = plt.subplots(1, len(names), figsize=(5.6 * len(names), 4.2))
+    if len(names) == 1:
+        axes = [axes]
+
+    all_values = np.concatenate([
+        np.asarray(info["matrix"], dtype=float).ravel()
+        for info in covariances.values()
+    ])
+    vmin = float(np.min(all_values))
+    vmax = float(np.max(all_values))
+    if abs(vmax - vmin) < 1.0e-12:
+        vmax = vmin + 1.0e-6
+
+    for ax, name in zip(axes, names):
+        info = covariances[name]
+        classes = [int(item) for item in info["classes"]]
+        matrix = np.asarray(info["matrix"], dtype=float)
+        im = ax.imshow(matrix, cmap="viridis", aspect="auto", vmin=vmin, vmax=vmax)
+        cbar = fig.colorbar(im, ax=ax)
+        cbar.set_label("Mean K")
+
+        ax.set_xticks(range(len(classes)))
+        ax.set_yticks(range(len(classes)))
+        ax.set_xticklabels([str(label) for label in classes])
+        ax.set_yticklabels([str(label) for label in classes])
+        ax.set_xlabel("Class")
+        ax.set_ylabel("Class")
+        ax.set_title(name, fontsize=12, fontweight="bold")
+
+        threshold = (vmin + vmax) / 2.0
+        for i in range(matrix.shape[0]):
+            for j in range(matrix.shape[1]):
+                color = "black" if matrix[i, j] > threshold else "white"
+                ax.text(
+                    j,
+                    i,
+                    f"{matrix[i, j]:.3f}",
+                    ha="center",
+                    va="center",
+                    color=color,
+                    fontsize=10,
+                    fontweight="bold",
+                )
+
+    fig.suptitle(f"{dataset_name} - Covariance Matrices", fontsize=14, fontweight="bold")
+    fig.tight_layout()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+
+
+def estimate_3wl_work(sizes: np.ndarray) -> int:
+    return int((sizes.astype(object) ** 4).sum())
 
 
 def select_indices(
@@ -202,6 +284,41 @@ def make_mlp(in_dim: int, out_dim: int) -> nn.Sequential:
     )
 
 
+def wl3_h0_features(graphs: list[dict[int, list[int]]]) -> list[dict[tuple[int, int], int]]:
+    """Fast initial 3-WL ordered-triple histogram.
+
+    This is the t=0 3-tuple structural coloring: equality pattern plus the
+    three pairwise adjacency bits. It avoids materializing all tuple colors.
+    """
+    global_mapping: dict[tuple[bool, bool, bool, bool, bool, bool], int] = {}
+    features: list[dict[tuple[int, int], int]] = []
+    for graph in graphs:
+        nodes = sorted(graph)
+        adjacency = {u: set(graph[u]) for u in nodes}
+        counts: dict[tuple[int, int], int] = {}
+        for a in nodes:
+            adj_a = adjacency[a]
+            for b in nodes:
+                adj_b = adjacency[b]
+                for c in nodes:
+                    signature = (
+                        a == b,
+                        a == c,
+                        b == c,
+                        b in adj_a,
+                        c in adj_a,
+                        c in adj_b,
+                    )
+                    color = global_mapping.get(signature)
+                    if color is None:
+                        color = len(global_mapping)
+                        global_mapping[signature] = color
+                    key = (0, color)
+                    counts[key] = counts.get(key, 0) + 1
+        features.append(counts)
+    return features
+
+
 class GraphClassifier(nn.Module):
     def __init__(
         self,
@@ -274,8 +391,8 @@ class WLContrastiveLoss(nn.Module):
         self,
         *,
         kernels: torch.Tensor,
-        class_weights: torch.Tensor,
-        hard_threshold: float,
+        class_scalers: torch.Tensor,
+        hard_thresholds: torch.Tensor,
         tau: float,
         wl_tau: float,
         hard_logit_boost: float,
@@ -284,8 +401,8 @@ class WLContrastiveLoss(nn.Module):
     ) -> None:
         super().__init__()
         self.register_buffer("kernels", kernels.float())
-        self.register_buffer("class_weights", class_weights.float())
-        self.hard_threshold = float(hard_threshold)
+        self.register_buffer("class_scalers", class_scalers.float())
+        self.register_buffer("hard_thresholds", hard_thresholds.float())
         self.tau = tau
         self.wl_tau = wl_tau
         self.hard_logit_boost = hard_logit_boost
@@ -307,43 +424,56 @@ class WLContrastiveLoss(nn.Module):
         neg_mask = (~same) & valid
 
         batch_kernels = self.kernels[:, ids][:, :, ids]
-        anchor_weights = self.class_weights[y]
-        wl_pair = torch.einsum("bo,obp->bp", anchor_weights, batch_kernels).clamp(0.0, 1.0)
-
         cosine = z @ z.t()
-        logits = cosine / self.tau
+        base_logits = (cosine / self.tau).masked_fill(~valid, -1.0e9)
 
-        denom = max(1.0e-6, 1.0 - self.hard_threshold)
-        hard_strength = torch.zeros_like(wl_pair)
-        hard_strength[neg_mask] = F.relu((wl_pair[neg_mask] - self.hard_threshold) / denom)
-        hard_strength = hard_strength.clamp(max=1.0)
-        logits = logits + self.hard_logit_boost * hard_strength
-        logits = logits.masked_fill(~valid, -1.0e9)
+        anchor_scalers = self.class_scalers[y]
+        anchor_thresholds = self.hard_thresholds[y]
+        contrastive_num = zero
+        contrastive_den = zero
+        hard_num = zero
+        hard_den = zero
+        hard_pair_count = 0.0
 
-        log_prob = logits - torch.logsumexp(logits, dim=1, keepdim=True)
-        pos_scores = torch.exp(wl_pair / self.wl_tau) * pos_mask.float()
-        pos_norm = pos_scores.sum(dim=1, keepdim=True)
-        usable = pos_norm.squeeze(1) > 1.0e-12
-        if usable.any():
-            q = pos_scores / (pos_norm + 1.0e-12)
-            contrastive = -(q[usable] * log_prob[usable]).sum(dim=1).mean()
-        else:
-            contrastive = zero
+        for order_idx in range(batch_kernels.size(0)):
+            scaler = anchor_scalers[:, order_idx].clamp(0.0, 1.0)
+            if torch.max(scaler).detach().item() <= 1.0e-12:
+                continue
 
-        hard_pair_mask = neg_mask & (hard_strength > 0)
-        if hard_pair_mask.any():
-            margin_violation = F.relu(cosine[hard_pair_mask] - self.hard_margin).pow(2)
-            hard_margin = (
-                hard_strength[hard_pair_mask] * margin_violation
-            ).sum() / (hard_strength[hard_pair_mask].sum() + 1.0e-12)
-        else:
-            hard_margin = zero
+            wl_pair = batch_kernels[order_idx].clamp(0.0, 1.0)
+            threshold = anchor_thresholds[:, order_idx].view(-1, 1).clamp(0.0, 1.0)
+            denom = torch.clamp(1.0 - threshold, min=1.0e-6)
+            hard_strength = torch.zeros_like(wl_pair)
+            hard_strength[neg_mask] = F.relu(((wl_pair - threshold) / denom)[neg_mask])
+            hard_strength = hard_strength.clamp(max=1.0)
+
+            logits = base_logits + self.hard_logit_boost * hard_strength
+            log_prob = logits - torch.logsumexp(logits, dim=1, keepdim=True)
+            pos_scores = torch.exp(wl_pair / self.wl_tau) * pos_mask.float()
+            pos_norm = pos_scores.sum(dim=1, keepdim=True)
+            usable = (pos_norm.squeeze(1) > 1.0e-12) & (scaler > 1.0e-12)
+            if usable.any():
+                q = pos_scores / (pos_norm + 1.0e-12)
+                per_anchor = -(q * log_prob).sum(dim=1)
+                contrastive_num = contrastive_num + (scaler[usable] * per_anchor[usable]).sum()
+                contrastive_den = contrastive_den + scaler[usable].sum()
+
+            hard_pair_weight = hard_strength * scaler.view(-1, 1)
+            hard_pair_mask = neg_mask & (hard_pair_weight > 1.0e-12)
+            if hard_pair_mask.any():
+                margin_violation = F.relu(cosine - self.hard_margin).pow(2)
+                hard_num = hard_num + (hard_pair_weight[hard_pair_mask] * margin_violation[hard_pair_mask]).sum()
+                hard_den = hard_den + hard_pair_weight[hard_pair_mask].sum()
+                hard_pair_count += float(hard_pair_mask.sum().detach().cpu())
+
+        contrastive = contrastive_num / (contrastive_den + 1.0e-12) if contrastive_den.detach().item() > 0 else zero
+        hard_margin = hard_num / (hard_den + 1.0e-12) if hard_den.detach().item() > 0 else zero
 
         total = contrastive + self.hard_margin_weight * hard_margin
         metrics = {
             "contrastive": float(contrastive.detach().cpu()),
             "hard_margin": float(hard_margin.detach().cpu()),
-            "hard_pairs": float(hard_pair_mask.sum().detach().cpu()),
+            "hard_pairs": hard_pair_count,
         }
         return total, metrics
 
@@ -403,59 +533,50 @@ def preprocess_data_list(
     return data_list, in_dim, edge_dim
 
 
-def compute_class_weights(
+def compute_class_scalers(
     kernels: list[np.ndarray],
     labels: np.ndarray,
-    *,
-    score_floor: float,
 ) -> tuple[np.ndarray, np.ndarray]:
     num_orders = len(kernels)
     num_classes = int(labels.max()) + 1
     scores = np.zeros((num_classes, num_orders), dtype=np.float64)
-    weights = np.zeros((num_classes, num_orders), dtype=np.float64)
 
-    for label in range(num_classes):
-        class_mask = labels == label
-        other_mask = ~class_mask
-        n_class = int(np.sum(class_mask))
-        for order_idx, kernel in enumerate(kernels):
-            if n_class >= 2:
-                block = kernel[np.ix_(class_mask, class_mask)]
-                same_values = block[~np.eye(n_class, dtype=bool)]
-            else:
-                same_values = np.array([], dtype=np.float64)
-            diff_values = kernel[np.ix_(class_mask, other_mask)].reshape(-1)
-            if len(same_values) == 0 or len(diff_values) == 0:
-                score = 0.0
-            else:
-                score = float(np.mean(same_values) - np.mean(diff_values))
-            scores[label, order_idx] = max(0.0, score)
+    for order_idx, kernel in enumerate(kernels):
+        classes, cov = covariance_matrix(kernel, labels)
+        class_to_pos = {int(label): pos for pos, label in enumerate(classes)}
+        for label in range(num_classes):
+            pos = class_to_pos.get(label)
+            if pos is None or len(classes) <= 1:
+                continue
+            self_cov = float(cov[pos, pos])
+            off_cov = np.delete(cov[pos], pos)
+            hardest_off = float(np.max(off_cov))
+            margin = self_cov - hardest_off
+            remaining_gap = max(1.0e-12, 1.0 - hardest_off)
+            scores[label, order_idx] = float(np.clip(margin / remaining_gap, 0.0, 1.0))
 
-        adjusted = scores[label] + score_floor
-        if adjusted.sum() <= 0:
-            weights[label] = np.ones(num_orders, dtype=np.float64) / num_orders
-        else:
-            weights[label] = adjusted / adjusted.sum()
-
-    return scores, weights
+    return scores, scores.copy()
 
 
 def compute_hard_threshold(
     kernels: list[np.ndarray],
     labels: np.ndarray,
-    class_weights: np.ndarray,
+    class_scalers: np.ndarray,
     *,
     quantile: float,
-) -> float:
-    values: list[float] = []
-    stacked = np.stack(kernels, axis=0)
-    for i, label in enumerate(labels):
-        weighted = np.einsum("o,o j->j", class_weights[int(label)], stacked[:, i, :])
+) -> np.ndarray:
+    num_classes, num_orders = class_scalers.shape
+    thresholds = np.ones((num_classes, num_orders), dtype=np.float64)
+    for label in range(num_classes):
+        anchors = np.where(labels == label)[0]
+        if len(anchors) == 0:
+            continue
         diff = labels != label
-        values.extend(weighted[diff].tolist())
-    if not values:
-        return 1.0
-    return float(np.quantile(np.asarray(values, dtype=np.float64), quantile))
+        for order_idx, kernel in enumerate(kernels):
+            values = kernel[np.ix_(anchors, diff)].reshape(-1)
+            if len(values):
+                thresholds[label, order_idx] = float(np.quantile(values, quantile))
+    return thresholds
 
 
 def compute_wl_bundle(
@@ -468,36 +589,51 @@ def compute_wl_bundle(
     h2: int,
     h3: int,
     max_3wl_nodes: int,
+    max_3wl_work: int,
     score_floor: float,
     hard_quantile: float,
     out_prefix: Path,
 ) -> dict:
     graphs = [build_adj_list(dataset[int(i)]) for i in selected]
     max_nodes = max(len(graph) for graph in graphs) if graphs else 0
-    if 3 in orders and max_nodes > max_3wl_nodes:
+    if 3 in orders and h3 > 0 and max_nodes > max_3wl_nodes:
         raise RuntimeError(
             f"3-WL requested but selected max_nodes={max_nodes} exceeds --max-3wl-nodes={max_3wl_nodes}"
         )
+    if 3 in orders and h3 > 0 and max_3wl_work > 0:
+        sizes = np.asarray([len(graph) for graph in graphs], dtype=object)
+        work = int((sizes ** 4).sum())
+        if work > max_3wl_work:
+            raise RuntimeError(
+                f"3-WL h={h3} estimated sum(n^4)={work} exceeds --max-3wl-work={max_3wl_work}"
+            )
 
     kernels: list[np.ndarray] = []
     raw_kernels: list[np.ndarray] = []
     analyses: dict[str, dict] = {}
+    covariances: dict[str, dict] = {}
     for order in orders:
         if order == 1:
             features = wl1_features(graphs, h1)
         elif order == 2:
             features = wl2_features(graphs, h2)
         elif order == 3:
-            features = wl3_features(graphs, h3)
+            features = wl3_h0_features(graphs) if h3 == 0 else wl3_features(graphs, h3)
         else:
             raise ValueError(f"unsupported WL order: {order}")
         raw_kernel, norm_kernel = kernel_from_features(features)
         raw_kernels.append(raw_kernel)
         kernels.append(norm_kernel)
-        analyses[f"{order}-WL"] = analyze_kernel(norm_kernel, labels, f"{order}-WL")
+        kernel_name = f"{order}-WL" if order != 3 or h3 != 0 else "3-WL(h=0)"
+        analyses[kernel_name] = analyze_kernel(norm_kernel, labels, kernel_name)
+        classes, cov = covariance_matrix(norm_kernel, labels)
+        covariances[kernel_name] = {
+            "classes": classes.astype(int).tolist(),
+            "matrix": cov.tolist(),
+        }
 
-    informative_scores, class_weights = compute_class_weights(kernels, labels, score_floor=score_floor)
-    hard_threshold = compute_hard_threshold(kernels, labels, class_weights, quantile=hard_quantile)
+    informative_scores, class_scalers = compute_class_scalers(kernels, labels)
+    hard_thresholds = compute_hard_threshold(kernels, labels, class_scalers, quantile=hard_quantile)
 
     npz_path = out_prefix.with_suffix(".npz")
     save_dict = {
@@ -505,8 +641,9 @@ def compute_wl_bundle(
         "labels": labels,
         "orders": np.asarray(orders, dtype=int),
         "informative_scores": informative_scores,
-        "class_weights": class_weights,
-        "hard_threshold": np.asarray([hard_threshold], dtype=np.float64),
+        "class_scalers": class_scalers,
+        "class_weights": class_scalers,
+        "hard_thresholds": hard_thresholds,
     }
     for order, raw_kernel, norm_kernel in zip(orders, raw_kernels, kernels):
         save_dict[f"K_{order}wl"] = raw_kernel
@@ -518,24 +655,34 @@ def compute_wl_bundle(
         "orders": orders,
         "h": {"1": h1, "2": h2, "3": h3},
         "max_nodes": int(max_nodes),
+        "estimated_3wl_work_sum_n4": estimate_3wl_work(np.asarray([len(graph) for graph in graphs], dtype=np.int64)),
         "score_floor": score_floor,
         "hard_quantile": hard_quantile,
-        "hard_threshold": hard_threshold,
+        "hard_thresholds": hard_thresholds.tolist(),
         "label_distribution": label_distribution(labels),
         "analyses": analyses,
+        "covariances": covariances,
+        "informativeness_metric": "scaler[c,k] = clip((C_k[c,c] - max_{d!=c} C_k[c,d]) / (1 - max_{d!=c} C_k[c,d]), 0, 1)",
         "npz": str(npz_path),
     }
+    metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    png_path = out_prefix.with_name(f"wl_cov_{out_prefix.name.removeprefix('wl_')}").with_suffix(".png")
+    plot_wl_covariances(covariances, out_prefix.name.removeprefix("wl_").upper(), png_path)
+    metadata["covariance_png"] = str(png_path)
     metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 
     return {
         "kernels": kernels,
         "orders": orders,
         "informative_scores": informative_scores,
-        "class_weights": class_weights,
-        "hard_threshold": hard_threshold,
+        "class_scalers": class_scalers,
+        "class_weights": class_scalers,
+        "hard_thresholds": hard_thresholds,
         "npz": npz_path,
         "metadata": metadata_path,
+        "covariance_png": png_path,
         "analyses": analyses,
+        "covariances": covariances,
     }
 
 
@@ -557,16 +704,20 @@ class TrainRecord:
     test_acc_std: float
     val_acc_mean: float
     val_acc_std: float
+    per_class_test_acc_mean: str
+    per_class_test_acc_std: str
     train_seconds: float
     wl_npz: str
 
 
 @torch.no_grad()
-def evaluate(model: nn.Module, loader: DataLoader, device: torch.device) -> tuple[float, float]:
+def evaluate(model: nn.Module, loader: DataLoader, device: torch.device) -> tuple[float, float, dict[int, float]]:
     model.eval()
     total_loss = 0.0
     total = 0
     correct = 0
+    class_correct: dict[int, int] = {}
+    class_total: dict[int, int] = {}
     for batch in loader:
         batch = batch.to(device)
         logits, _, _ = model(batch)
@@ -576,9 +727,19 @@ def evaluate(model: nn.Module, loader: DataLoader, device: torch.device) -> tupl
         pred = logits.argmax(dim=-1)
         correct += int((pred == y).sum().detach().cpu())
         total += int(y.numel())
+        for label in torch.unique(y).detach().cpu().tolist():
+            label = int(label)
+            mask = y == label
+            class_total[label] = class_total.get(label, 0) + int(mask.sum().detach().cpu())
+            class_correct[label] = class_correct.get(label, 0) + int((pred[mask] == y[mask]).sum().detach().cpu())
     if total == 0:
-        return 0.0, 0.0
-    return correct / total, total_loss / total
+        return 0.0, 0.0, {}
+    per_class = {
+        label: class_correct.get(label, 0) / count
+        for label, count in class_total.items()
+        if count > 0
+    }
+    return correct / total, total_loss / total, per_class
 
 
 def train_variant(
@@ -598,15 +759,17 @@ def train_variant(
 ) -> TrainRecord:
     split_tests: list[float] = []
     split_vals: list[float] = []
+    split_class_tests: dict[int, list[float]] = {int(label): [] for label in np.unique(labels)}
     start = time.time()
 
     if use_contrastive:
         kernels_tensor = torch.tensor(np.stack(wl_bundle["kernels"], axis=0), dtype=torch.float, device=device)
-        class_weights_tensor = torch.tensor(wl_bundle["class_weights"], dtype=torch.float, device=device)
+        class_scalers_tensor = torch.tensor(wl_bundle["class_scalers"], dtype=torch.float, device=device)
+        hard_thresholds_tensor = torch.tensor(wl_bundle["hard_thresholds"], dtype=torch.float, device=device)
         contrastive_loss = WLContrastiveLoss(
             kernels=kernels_tensor,
-            class_weights=class_weights_tensor,
-            hard_threshold=wl_bundle["hard_threshold"],
+            class_scalers=class_scalers_tensor,
+            hard_thresholds=hard_thresholds_tensor,
             tau=args.contrastive_tau,
             wl_tau=args.wl_tau,
             hard_logit_boost=args.hard_logit_boost,
@@ -674,11 +837,12 @@ def train_variant(
                 loss.backward()
                 optimizer.step()
 
-            val_acc, _ = evaluate(model, val_loader, device)
-            test_acc, _ = evaluate(model, test_loader, device)
+            val_acc, _, _ = evaluate(model, val_loader, device)
+            test_acc, _, test_per_class = evaluate(model, test_loader, device)
             if val_acc >= best_val:
                 best_val = val_acc
                 best_test = test_acc
+                best_test_per_class = test_per_class
                 if args.save_models:
                     model_path = out_dir / f"{safe_name(dataset_name)}_{model_type}_{'wlcl' if use_contrastive else 'baseline'}_split{split}.pt"
                     torch.save(model.state_dict(), model_path)
@@ -686,6 +850,8 @@ def train_variant(
 
         split_vals.append(best_val)
         split_tests.append(best_test)
+        for label in split_class_tests:
+            split_class_tests[label].append(float(best_test_per_class.get(label, math.nan)))
         print(
             f"{dataset_name}/{model_type}/{'wlcl' if use_contrastive else 'baseline'} "
             f"fold {split + 1}/{len(splits)}: best_val={best_val:.4f}, test_at_best_val={best_test:.4f}",
@@ -694,6 +860,14 @@ def train_variant(
 
     elapsed = time.time() - start
     variant = "wlcl" if use_contrastive else "baseline"
+    per_class_mean = {
+        str(label): float(np.nanmean(values))
+        for label, values in split_class_tests.items()
+    }
+    per_class_std = {
+        str(label): float(np.nanstd(values))
+        for label, values in split_class_tests.items()
+    }
     return TrainRecord(
         dataset=dataset_name,
         model=model_type,
@@ -711,6 +885,8 @@ def train_variant(
         test_acc_std=float(np.std(split_tests)),
         val_acc_mean=float(np.mean(split_vals)),
         val_acc_std=float(np.std(split_vals)),
+        per_class_test_acc_mean=json.dumps(per_class_mean, sort_keys=True),
+        per_class_test_acc_std=json.dumps(per_class_std, sort_keys=True),
         train_seconds=elapsed,
         wl_npz=str(wl_bundle["npz"]) if wl_bundle else "",
     )
@@ -751,35 +927,31 @@ def write_report(records: list[TrainRecord], process_log: list[str], args, out_d
             "",
             "The shared encoder follows the requested Figure 3 structure: `G -> encoder -> h_G`, then `h_G -> classifier -> y_hat` and `h_G -> projection head -> z_G`.",
             "",
-            "For class `c` and WL order `k`, informativeness is computed as:",
+            "For class `c` and WL order `k`, informativeness is computed from the WL-label covariance matrix:",
             "",
             "```text",
-            "s_{c,k} = max(0, mean K_k(i,j | y_i=y_j=c, i!=j) - mean K_k(i,j | y_i=c, y_j!=c))",
+            "C_k[a,b] = mean K_k(i,j | y_i=a, y_j=b)",
+            "b* = argmax_{b != c} C_k[c,b]",
+            "scaler_{c,k} = clip((C_k[c,c] - C_k[c,b*]) / (1 - C_k[c,b*]), 0, 1)",
             "```",
             "",
-            "Class-specific WL weights are normalized informativeness scores with a small floor:",
+            "Each WL order keeps its own unnormalized scaler. If all scalers for a class are zero, examples of that class do not contribute to WLCL and are trained only by cross-entropy.",
             "",
             "```text",
-            "alpha_{c,k} = (s_{c,k} + eps_wl) / sum_l (s_{c,l} + eps_wl)",
+            "L_WLCL = sum_{i,k} scaler_{y_i,k} L_{i,k} / sum_{i,k} scaler_{y_i,k}",
             "```",
             "",
-            "For anchor `i`, the WL target similarity to graph `j` is:",
+            "For anchor `i` and order `k`, the same-label positive distribution is:",
             "",
             "```text",
-            "W_{i,j} = sum_k alpha_{y_i,k} K_k(i,j)",
+            "q_{i,j,k} = exp(K_k(i,j) / tau_wl) / sum_{p: y_p=y_i, p!=i} exp(K_k(i,p) / tau_wl)",
+            "L_{i,k} = - sum_j q_{i,j,k} log softmax((z_i dot z_j) / tau)_j",
             "```",
             "",
-            "Positive probabilities inside a batch use same-label pairs only:",
+            "Hard negatives are per-class/per-k different-label pairs whose `K_k(i,j)` is above the configured class/order quantile. Their logits receive an extra denominator boost, and an additional margin term pushes cosine similarity below `m`:",
             "",
             "```text",
-            "q_{i,j} = exp(W_{i,j} / tau_wl) / sum_{p: y_p=y_i, p!=i} exp(W_{i,p} / tau_wl)",
-            "L_wl-pos = - mean_i sum_j q_{i,j} log softmax((z_i dot z_j) / tau)_j",
-            "```",
-            "",
-            "Hard negatives are different-label pairs whose `W_{i,j}` is above the configured dataset quantile. Their logits receive an extra denominator boost, and an additional margin term pushes cosine similarity below `m`:",
-            "",
-            "```text",
-            "r_{i,j} = clip((W_{i,j} - q_hard) / (1 - q_hard), 0, 1)",
+            "r_{i,j,k} = clip((K_k(i,j) - q_hard[y_i,k]) / (1 - q_hard[y_i,k]), 0, 1)",
             "logit_{i,j} += beta_hard r_{i,j}  for y_i != y_j",
             "L_hard = mean_{hard i,j} r_{i,j} max(0, cos(z_i,z_j) - m)^2",
             "L_total = CE(y_hat, y) + lambda_contrastive * (L_wl-pos + lambda_hard * L_hard)",
@@ -834,6 +1006,102 @@ def write_report(records: list[TrainRecord], process_log: list[str], args, out_d
             + " |"
         )
 
+    lines.extend(
+        [
+            "",
+            "## Per-Class Test Accuracy",
+            "",
+            "| Dataset | Model | Variant | Class | Test Acc |",
+            "|---|---|---|---:|---:|",
+        ]
+    )
+    for record in records:
+        means = json.loads(record.per_class_test_acc_mean)
+        stds = json.loads(record.per_class_test_acc_std)
+        for label in sorted(means, key=lambda item: int(item)):
+            lines.append(
+                f"| {record.dataset} | {record.model} | {record.variant} | {label} | "
+                f"{format_float(means[label])} +/- {format_float(stds.get(label, math.nan))} |"
+            )
+
+    baselines = {
+        (record.dataset, record.model): record
+        for record in records
+        if record.variant == "baseline"
+    }
+    delta_rows: list[str] = []
+    for record in records:
+        if record.variant == "baseline":
+            continue
+        baseline = baselines.get((record.dataset, record.model))
+        if baseline is None:
+            continue
+        base_means = json.loads(baseline.per_class_test_acc_mean)
+        means = json.loads(record.per_class_test_acc_mean)
+        for label in sorted(means, key=lambda item: int(item)):
+            if label in base_means:
+                delta = float(means[label]) - float(base_means[label])
+                delta_rows.append(
+                    f"| {record.dataset} | {record.model} | {record.variant} | {label} | "
+                    f"{format_float(base_means[label])} | {format_float(means[label])} | {format_float(delta)} |"
+                )
+    if delta_rows:
+        lines.extend(
+            [
+                "",
+                "## Per-Class Delta Vs Baseline",
+                "",
+                "| Dataset | Model | Variant | Class | Baseline | Variant | Delta |",
+                "|---|---|---|---:|---:|---:|---:|",
+                *delta_rows,
+            ]
+        )
+
+    wl_metadata_paths = sorted(out_dir.glob("wl_*.json"))
+    if wl_metadata_paths:
+        lines.extend(["", "## WL Kernel Label Covariance Matrices", ""])
+        for metadata_path in wl_metadata_paths:
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            lines.extend(
+                [
+                    f"### {metadata_path.stem.replace('wl_', '').upper()}",
+                    "",
+                    f"- Label distribution: {metadata.get('label_distribution', 'NA')}",
+                    f"- Covariance plot: `{metadata.get('covariance_png', 'NA')}`",
+                    f"- Hard-negative thresholds: `{metadata.get('hard_thresholds', 'NA')}`",
+                    f"- Informativeness metric: `{metadata.get('informativeness_metric', 'NA')}`",
+                    "",
+                ]
+            )
+            for kernel_name, cov_info in metadata.get("covariances", {}).items():
+                lines.extend(
+                    [
+                        f"#### {kernel_name}",
+                        "```text",
+                        matrix_block(cov_info["classes"], cov_info["matrix"]),
+                        "```",
+                        "",
+                    ]
+                )
+            scaler_rows = []
+            orders = metadata.get("orders", [])
+            npz_path = metadata.get("npz")
+            if npz_path and Path(npz_path).exists():
+                npz_data = np.load(npz_path)
+                if "class_scalers" in npz_data:
+                    scalers = npz_data["class_scalers"]
+                    for class_idx in range(scalers.shape[0]):
+                        cells = [str(class_idx)] + [format_float(scalers[class_idx, order_idx]) for order_idx in range(scalers.shape[1])]
+                        scaler_rows.append(cells)
+            if scaler_rows:
+                lines.extend(["#### Class/K-WL Scalers", ""])
+                header = "| Class | " + " | ".join(f"{order}-WL" for order in orders) + " |"
+                sep = "|---:|" + "".join("---:|" for _ in orders)
+                lines.extend([header, sep])
+                for row in scaler_rows:
+                    lines.append("| " + " | ".join(row) + " |")
+                lines.append("")
+
     if failures:
         lines.extend(["", "## Failures / Skips", ""])
         for failure in failures:
@@ -887,6 +1155,7 @@ def parse_args():
     parser.add_argument("--h2", type=int, default=1)
     parser.add_argument("--h3", type=int, default=1)
     parser.add_argument("--max-3wl-nodes", type=int, default=18)
+    parser.add_argument("--max-3wl-work", type=int, default=0)
     parser.add_argument("--wl-score-floor", type=float, default=0.02)
     parser.add_argument("--contrastive-weight", type=float, default=0.1)
     parser.add_argument("--contrastive-tau", type=float, default=0.2)
@@ -926,11 +1195,6 @@ def main() -> None:
             labels_all = np.array([int(dataset[i].y.item()) for i in range(len(dataset))], dtype=int)
             sizes = np.array([int(dataset[i].num_nodes) for i in range(len(dataset))], dtype=int)
             effective_max_nodes = args.max_nodes
-            if wants_wl and 3 in args.wl_orders and effective_max_nodes is None:
-                effective_max_nodes = args.max_3wl_nodes
-                process_log.append(
-                    f"{dataset_name}: applied max_nodes={effective_max_nodes} so exact 3-WL stays bounded."
-                )
 
             selected, skipped_by_size = select_indices(
                 labels_all,
@@ -961,12 +1225,13 @@ def main() -> None:
                     h2=args.h2,
                     h3=args.h3,
                     max_3wl_nodes=args.max_3wl_nodes,
+                    max_3wl_work=args.max_3wl_work,
                     score_floor=args.wl_score_floor,
                     hard_quantile=args.hard_quantile,
                     out_prefix=wl_prefix,
                 )
                 process_log.append(
-                    f"{dataset_name}: saved WL cache to {wl_bundle['npz']} with hard_threshold={wl_bundle['hard_threshold']:.4f}."
+                    f"{dataset_name}: saved WL cache to {wl_bundle['npz']}."
                 )
 
             for model_type in resolve_models(args.models, dataset):

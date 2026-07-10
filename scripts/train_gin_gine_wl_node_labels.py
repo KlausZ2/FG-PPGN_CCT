@@ -85,7 +85,30 @@ def node_label_signature(row: torch.Tensor) -> tuple:
     return tuple(float(value) for value in values.tolist())
 
 
-def build_labeled_graph(data) -> dict:
+def mask_node_features(x: torch.Tensor | None, mask_labels: set[int] | None) -> torch.Tensor | None:
+    if x is None or not mask_labels:
+        return x
+    masked_x = x.clone()
+    if masked_x.dim() == 1:
+        labels = masked_x.long()
+        mask = torch.zeros_like(labels, dtype=torch.bool)
+        for label in mask_labels:
+            mask |= labels == int(label)
+        masked_x[mask] = -1
+        return masked_x
+
+    row_is_binary = torch.all((masked_x == 0) | (masked_x == 1), dim=1)
+    row_sum = masked_x.sum(dim=1)
+    row_is_one_hot = row_is_binary & torch.isclose(row_sum, torch.ones_like(row_sum), atol=1.0e-6)
+    labels = torch.argmax(masked_x, dim=1)
+    mask = row_is_one_hot & torch.zeros(labels.shape, dtype=torch.bool, device=labels.device)
+    for label in mask_labels:
+        mask |= row_is_one_hot & (labels == int(label))
+    masked_x[mask] = 0
+    return masked_x
+
+
+def build_labeled_graph(data, node_label_mask: set[int] | None = None) -> dict:
     edge_index = data.edge_index.detach().cpu().numpy()
     n = int(data.num_nodes)
     adj = {i: set() for i in range(n)}
@@ -99,7 +122,7 @@ def build_labeled_graph(data) -> dict:
     if getattr(data, "x", None) is None:
         labels = tuple((0,) for _ in range(n))
     else:
-        x = data.x.detach().cpu()
+        x = mask_node_features(data.x, node_label_mask).detach().cpu()
         if x.dim() == 1:
             x = x.view(-1, 1)
         labels = tuple(node_label_signature(x[idx]) for idx in range(n))
@@ -112,6 +135,335 @@ def graph_nodes(graph: dict) -> list[int]:
 
 def graph_size(graph: dict) -> int:
     return len(graph["adj"])
+
+
+def connected_components_count(graph: dict) -> int:
+    unseen = set(graph_nodes(graph))
+    components = 0
+    while unseen:
+        components += 1
+        stack = [unseen.pop()]
+        while stack:
+            node = stack.pop()
+            for neighbor in graph["adj"][node]:
+                if neighbor in unseen:
+                    unseen.remove(neighbor)
+                    stack.append(neighbor)
+    return components
+
+
+def edge_count(graph: dict) -> int:
+    return sum(len(neighbors) for neighbors in graph["adj"].values()) // 2
+
+
+def triangle_count(graph: dict) -> int:
+    adjacency = {node: set(neighbors) for node, neighbors in graph["adj"].items()}
+    count = 0
+    for u in graph_nodes(graph):
+        for v in adjacency[u]:
+            if u < v:
+                count += sum(1 for w in adjacency[u].intersection(adjacency[v]) if v < w)
+    return count
+
+
+def structural_stats(graphs: list[dict]) -> tuple[np.ndarray, list[str], list[dict[str, float]]]:
+    names = ["components", "nodes", "triangles", "cycle_rank"]
+    rows = []
+    summaries: list[dict[str, float]] = []
+    for graph in graphs:
+        nodes = graph_size(graph)
+        components = connected_components_count(graph)
+        triangles = triangle_count(graph)
+        cycles = max(0, edge_count(graph) - nodes + components)
+        row = [components, nodes, triangles, cycles]
+        rows.append(row)
+        summaries.append({name: float(value) for name, value in zip(names, row)})
+    return np.asarray(rows, dtype=np.float64), names, summaries
+
+
+def pair_feature_bundle(
+    kernels: list[np.ndarray],
+    kernel_names: list[str],
+    stats: np.ndarray,
+    stat_names: list[str],
+) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    features: list[np.ndarray] = []
+    names: list[str] = []
+    for kernel_name, kernel in zip(kernel_names, kernels):
+        features.append(np.asarray(kernel, dtype=np.float64))
+        names.append(kernel_name)
+
+    transforms = {
+        "components": lambda values: values,
+        "nodes": lambda values: np.log(np.maximum(values, 1.0)),
+        "triangles": lambda values: values,
+        "cycle_rank": lambda values: values,
+    }
+    display_names = {
+        "components": "|cc_i-cc_j|",
+        "nodes": "|log n_i-log n_j|",
+        "triangles": "|tri_i-tri_j|",
+        "cycle_rank": "|cycle_i-cycle_j|",
+    }
+    for col, stat_name in enumerate(stat_names):
+        values = transforms[stat_name](stats[:, col].astype(np.float64))
+        features.append(np.abs(values[:, None] - values[None, :]))
+        names.append(display_names[stat_name])
+
+    raw = np.stack(features, axis=-1)
+    normalized = raw.copy()
+    n = raw.shape[0]
+    valid = ~np.eye(n, dtype=bool) if n > 1 else np.ones((n, n), dtype=bool)
+    for col in range(raw.shape[-1]):
+        values = raw[:, :, col][valid]
+        mean = float(np.mean(values)) if values.size else 0.0
+        std = float(np.std(values)) if values.size else 0.0
+        if std < 1.0e-12:
+            normalized[:, :, col] = raw[:, :, col] - mean
+        else:
+            normalized[:, :, col] = (raw[:, :, col] - mean) / std
+    return raw.astype(np.float32), normalized.astype(np.float32), names
+
+
+def resolve_soft_wl_device(requested: str, no_cuda: bool) -> torch.device:
+    if requested == "cpu" or no_cuda:
+        return torch.device("cpu")
+    if requested == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("--soft-wl-device cuda requested but torch.cuda.is_available() is false")
+    if requested == "cuda" or torch.cuda.is_available():
+        return torch.device("cuda")
+    return torch.device("cpu")
+
+
+def index_wl_feature_counts(
+    features: list[dict[tuple[int, int], int]],
+) -> tuple[list[np.ndarray], list[np.ndarray], np.ndarray, list[tuple[int, int]]]:
+    color_to_id: dict[tuple[int, int], int] = {}
+    color_keys: list[tuple[int, int]] = []
+    total_counts: list[float] = []
+    graph_ids: list[np.ndarray] = []
+    graph_weights: list[np.ndarray] = []
+
+    for feature in features:
+        ids: list[int] = []
+        weights: list[float] = []
+        for key, count in feature.items():
+            if count <= 0:
+                continue
+            color_id = color_to_id.get(key)
+            if color_id is None:
+                color_id = len(color_keys)
+                color_to_id[key] = color_id
+                color_keys.append(key)
+                total_counts.append(0.0)
+            ids.append(color_id)
+            weight = float(count)
+            weights.append(weight)
+            total_counts[color_id] += weight
+        graph_ids.append(np.asarray(ids, dtype=np.int64))
+        graph_weights.append(np.asarray(weights, dtype=np.float32))
+
+    return graph_ids, graph_weights, np.asarray(total_counts, dtype=np.float32), color_keys
+
+
+def sample_soft_wl_pairs(
+    graph_ids: list[np.ndarray],
+    graph_weights: list[np.ndarray],
+    *,
+    samples_per_graph: int,
+    rng: np.random.Generator,
+) -> tuple[np.ndarray, np.ndarray]:
+    if samples_per_graph <= 0:
+        return np.empty(0, dtype=np.int64), np.empty(0, dtype=np.int64)
+
+    left_parts: list[np.ndarray] = []
+    right_parts: list[np.ndarray] = []
+    for ids, weights in zip(graph_ids, graph_weights):
+        if ids.size < 2:
+            continue
+        probs = weights.astype(np.float64)
+        probs = probs / np.sum(probs)
+        left = rng.choice(ids, size=samples_per_graph, replace=True, p=probs)
+        right = rng.choice(ids, size=samples_per_graph, replace=True, p=probs)
+        same = left == right
+        attempts = 0
+        while np.any(same) and attempts < 3:
+            right[same] = rng.choice(ids, size=int(np.sum(same)), replace=True, p=probs)
+            same = left == right
+            attempts += 1
+        keep = left != right
+        if np.any(keep):
+            left_parts.append(left[keep])
+            right_parts.append(right[keep])
+
+    if not left_parts:
+        return np.empty(0, dtype=np.int64), np.empty(0, dtype=np.int64)
+    return np.concatenate(left_parts).astype(np.int64), np.concatenate(right_parts).astype(np.int64)
+
+
+def train_soft_wl_color_embeddings(
+    graph_ids: list[np.ndarray],
+    graph_weights: list[np.ndarray],
+    total_counts: np.ndarray,
+    *,
+    dim: int,
+    epochs: int,
+    samples_per_graph: int,
+    negative_samples: int,
+    batch_size: int,
+    lr: float,
+    temperature: float,
+    weight_decay: float,
+    seed: int,
+    device: torch.device,
+) -> tuple[torch.Tensor, dict]:
+    num_colors = int(total_counts.shape[0])
+    if num_colors == 0:
+        raise RuntimeError("cannot train soft WL embeddings without colors")
+    if dim <= 0:
+        raise ValueError("--soft-wl-dim must be positive")
+
+    generator = torch.Generator(device=device)
+    generator.manual_seed(seed)
+    torch.manual_seed(seed)
+    if device.type == "cuda":
+        torch.cuda.manual_seed_all(seed)
+
+    embedding = nn.Embedding(num_colors, dim, device=device)
+    nn.init.normal_(embedding.weight, mean=0.0, std=1.0 / math.sqrt(dim))
+    rng = np.random.default_rng(seed)
+
+    counts = np.maximum(total_counts.astype(np.float64), 1.0e-12)
+    neg_probs = np.power(counts, 0.75)
+    neg_probs = neg_probs / np.sum(neg_probs)
+    neg_probs_t = torch.tensor(neg_probs, dtype=torch.float32, device=device)
+
+    optimizer = torch.optim.AdamW(embedding.parameters(), lr=lr, weight_decay=weight_decay)
+    temp = max(float(temperature), 1.0e-6)
+    negative_samples = max(0, int(negative_samples))
+    batch_size = max(1, int(batch_size))
+    loss_value = 0.0
+    total_positive_pairs = 0
+    start = time.time()
+
+    if num_colors > 1 and epochs > 0 and samples_per_graph > 0:
+        for epoch in range(epochs):
+            left, right = sample_soft_wl_pairs(
+                graph_ids,
+                graph_weights,
+                samples_per_graph=samples_per_graph,
+                rng=rng,
+            )
+            if left.size == 0:
+                break
+            total_positive_pairs += int(left.size)
+            permutation = rng.permutation(left.size)
+            for offset in range(0, left.size, batch_size):
+                batch_idx = permutation[offset : offset + batch_size]
+                src = torch.as_tensor(left[batch_idx], dtype=torch.long, device=device)
+                dst = torch.as_tensor(right[batch_idx], dtype=torch.long, device=device)
+                src_emb = embedding(src)
+                dst_emb = embedding(dst)
+                pos_logits = torch.sum(src_emb * dst_emb, dim=-1) / temp
+                loss = -F.logsigmoid(pos_logits).mean()
+                if negative_samples > 0:
+                    neg = torch.multinomial(
+                        neg_probs_t,
+                        num_samples=int(src.numel()) * negative_samples,
+                        replacement=True,
+                        generator=generator,
+                    ).view(-1, negative_samples)
+                    neg_emb = embedding(neg)
+                    neg_logits = torch.sum(src_emb.unsqueeze(1) * neg_emb, dim=-1) / temp
+                    loss = loss - F.logsigmoid(-neg_logits).mean()
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
+                loss_value = float(loss.detach().cpu())
+
+    with torch.no_grad():
+        emb = F.normalize(embedding.weight.detach(), dim=-1, eps=1.0e-12)
+    metadata = {
+        "num_colors": num_colors,
+        "dim": int(dim),
+        "epochs": int(epochs),
+        "samples_per_graph": int(samples_per_graph),
+        "negative_samples": int(negative_samples),
+        "batch_size": int(batch_size),
+        "lr": float(lr),
+        "temperature": float(temperature),
+        "weight_decay": float(weight_decay),
+        "seed": int(seed),
+        "device": str(device),
+        "positive_pairs_sampled": int(total_positive_pairs),
+        "final_loss": float(loss_value),
+        "seconds": float(time.time() - start),
+    }
+    return emb, metadata
+
+
+def soft_wl_kernel_from_features(
+    features: list[dict[tuple[int, int], int]],
+    *,
+    dim: int,
+    epochs: int,
+    samples_per_graph: int,
+    negative_samples: int,
+    batch_size: int,
+    lr: float,
+    temperature: float,
+    weight_decay: float,
+    seed: int,
+    device: torch.device,
+) -> tuple[np.ndarray, np.ndarray, dict]:
+    graph_ids, graph_weights, total_counts, color_keys = index_wl_feature_counts(features)
+    emb, metadata = train_soft_wl_color_embeddings(
+        graph_ids,
+        graph_weights,
+        total_counts,
+        dim=dim,
+        epochs=epochs,
+        samples_per_graph=samples_per_graph,
+        negative_samples=negative_samples,
+        batch_size=batch_size,
+        lr=lr,
+        temperature=temperature,
+        weight_decay=weight_decay,
+        seed=seed,
+        device=device,
+    )
+
+    rows: list[np.ndarray] = []
+    cols: list[np.ndarray] = []
+    values: list[np.ndarray] = []
+    for row_idx, (ids, weights) in enumerate(zip(graph_ids, graph_weights)):
+        if ids.size == 0:
+            continue
+        rows.append(np.full(ids.shape, row_idx, dtype=np.int64))
+        cols.append(ids)
+        values.append(weights.astype(np.float32))
+
+    n = len(features)
+    num_colors = len(color_keys)
+    if rows:
+        row_idx = np.concatenate(rows)
+        col_idx = np.concatenate(cols)
+        vals = np.concatenate(values)
+        indices = torch.tensor(np.vstack([row_idx, col_idx]), dtype=torch.long, device=device)
+        value_t = torch.tensor(vals, dtype=torch.float32, device=device)
+        counts = torch.sparse_coo_tensor(indices, value_t, size=(n, num_colors), device=device).coalesce()
+        graph_repr = torch.sparse.mm(counts, emb)
+    else:
+        graph_repr = torch.zeros((n, emb.size(1)), dtype=torch.float32, device=device)
+
+    graph_repr = F.normalize(graph_repr, dim=-1, eps=1.0e-12)
+    cosine = torch.matmul(graph_repr, graph_repr.t()).clamp(-1.0, 1.0)
+    shifted = 0.5 * (cosine + 1.0)
+    shifted.fill_diagonal_(1.0)
+    raw_kernel = cosine.detach().cpu().numpy().astype(np.float32)
+    norm_kernel = shifted.detach().cpu().numpy().astype(np.float32)
+    metadata["graph_feature_nnz"] = int(sum(ids.size for ids in graph_ids))
+    return raw_kernel, norm_kernel, metadata
 
 
 def initial_node_colors(graphs: list[dict]) -> list[dict[int, int]]:
@@ -582,6 +934,11 @@ class WLContrastiveLoss(nn.Module):
         kernels: torch.Tensor,
         class_scalers: torch.Tensor,
         hard_thresholds: torch.Tensor,
+        pair_features: torch.Tensor | None,
+        affinity_mode: str,
+        affinity_hidden_dim: int,
+        affinity_dropout: float,
+        affinity_supervision_weight: float,
         tau: float,
         wl_tau: float,
         hard_logit_boost: float,
@@ -592,17 +949,126 @@ class WLContrastiveLoss(nn.Module):
         self.register_buffer("kernels", kernels.float())
         self.register_buffer("class_scalers", class_scalers.float())
         self.register_buffer("hard_thresholds", hard_thresholds.float())
+        if pair_features is not None:
+            self.register_buffer("pair_features", pair_features.float())
+        else:
+            self.pair_features = None
+        self.affinity_mode = affinity_mode
+        self.affinity_supervision_weight = affinity_supervision_weight
         self.tau = tau
         self.wl_tau = wl_tau
         self.hard_logit_boost = hard_logit_boost
         self.hard_margin = hard_margin
         self.hard_margin_weight = hard_margin_weight
+        self.affinity_mlp: nn.Module | None = None
+        if affinity_mode == "learned":
+            if self.pair_features is None:
+                raise ValueError("learned affinity mode requires pair_features")
+            in_dim = int(self.pair_features.size(-1))
+            self.affinity_mlp = nn.Sequential(
+                nn.Linear(in_dim, affinity_hidden_dim),
+                nn.ReLU(),
+                nn.Dropout(affinity_dropout),
+                nn.Linear(affinity_hidden_dim, 1),
+            )
+
+    def _forward_learned(
+        self,
+        z: torch.Tensor,
+        y: torch.Tensor,
+        ids: torch.Tensor,
+        valid: torch.Tensor,
+        same: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+        base_logits: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        assert self.affinity_mlp is not None
+        pair_features = self.pair_features[ids][:, ids]
+        pair_logits = self.affinity_mlp(pair_features).squeeze(-1)
+        pair_affinity = torch.sigmoid(pair_logits).masked_fill(~valid, 0.0)
+
+        log_prob = base_logits - torch.logsumexp(base_logits, dim=1, keepdim=True)
+        pos_scores = pair_affinity * pos_mask.float()
+        pos_norm = pos_scores.sum(dim=1, keepdim=True)
+        usable = pos_norm.squeeze(1) > 1.0e-12
+        if usable.any():
+            q = pos_scores / (pos_norm + 1.0e-12)
+            per_anchor = -(q * log_prob).sum(dim=1)
+            contrastive = per_anchor[usable].mean()
+        else:
+            contrastive = zero
+
+        target = same.float()
+        valid_logits = pair_logits[valid]
+        valid_targets = target[valid]
+        if valid_logits.numel() > 0:
+            positives = valid_targets.sum()
+            negatives = valid_targets.numel() - positives
+            pos_weight = (negatives / (positives + 1.0e-12)).clamp(min=1.0)
+            affinity_supervision = F.binary_cross_entropy_with_logits(
+                valid_logits,
+                valid_targets,
+                pos_weight=pos_weight,
+            )
+        else:
+            affinity_supervision = zero
+
+        hard_pair_weight = F.relu((pair_affinity - 0.5) / 0.5) * neg_mask.float()
+        hard_pair_mask = neg_mask & (hard_pair_weight > 1.0e-12)
+        if hard_pair_mask.any():
+            cosine = z @ z.t()
+            margin_violation = F.relu(cosine - self.hard_margin).pow(2)
+            hard_margin = (hard_pair_weight[hard_pair_mask] * margin_violation[hard_pair_mask]).sum()
+            hard_margin = hard_margin / (hard_pair_weight[hard_pair_mask].sum() + 1.0e-12)
+            hard_pair_count = float(hard_pair_mask.sum().detach().cpu())
+        else:
+            hard_margin = zero
+            hard_pair_count = 0.0
+
+        total = (
+            contrastive
+            + self.hard_margin_weight * hard_margin
+            + self.affinity_supervision_weight * affinity_supervision
+        )
+        metrics = {
+            "contrastive": float(contrastive.detach().cpu()),
+            "hard_margin": float(hard_margin.detach().cpu()),
+            "hard_pairs": hard_pair_count,
+            "affinity_supervision": float(affinity_supervision.detach().cpu()),
+            "affinity_mean": float(pair_affinity[valid].mean().detach().cpu()) if valid.any() else 0.0,
+        }
+        return total, metrics
+
+    @torch.no_grad()
+    def full_affinity(self, chunk_size: int = 256) -> torch.Tensor | None:
+        if self.affinity_mode != "learned" or self.affinity_mlp is None:
+            return None
+        features = self.pair_features
+        chunks = []
+        was_training = self.affinity_mlp.training
+        self.affinity_mlp.eval()
+        for start in range(0, features.size(0), chunk_size):
+            logits = self.affinity_mlp(features[start : start + chunk_size]).squeeze(-1)
+            chunks.append(torch.sigmoid(logits))
+        if was_training:
+            self.affinity_mlp.train()
+        affinity = torch.cat(chunks, dim=0)
+        affinity.fill_diagonal_(1.0)
+        return affinity
 
     def forward(self, z: torch.Tensor, y: torch.Tensor, matrix_id: torch.Tensor) -> tuple[torch.Tensor, dict[str, float]]:
         batch_size = z.size(0)
         zero = z.sum() * 0.0
         if batch_size < 2:
-            return zero, {"contrastive": 0.0, "hard_margin": 0.0, "hard_pairs": 0.0}
+            return zero, {
+                "contrastive": 0.0,
+                "hard_margin": 0.0,
+                "hard_pairs": 0.0,
+                "affinity_supervision": 0.0,
+                "affinity_mean": 0.0,
+            }
 
         ids = matrix_id.view(-1).long()
         y = y.view(-1).long()
@@ -615,6 +1081,19 @@ class WLContrastiveLoss(nn.Module):
         batch_kernels = self.kernels[:, ids][:, :, ids]
         cosine = z @ z.t()
         base_logits = (cosine / self.tau).masked_fill(~valid, -1.0e9)
+
+        if self.affinity_mode == "learned":
+            return self._forward_learned(
+                z,
+                y,
+                ids,
+                valid,
+                same,
+                pos_mask,
+                neg_mask,
+                base_logits,
+                zero,
+            )
 
         anchor_scalers = self.class_scalers[y]
         anchor_thresholds = self.hard_thresholds[y]
@@ -663,6 +1142,8 @@ class WLContrastiveLoss(nn.Module):
             "contrastive": float(contrastive.detach().cpu()),
             "hard_margin": float(hard_margin.detach().cpu()),
             "hard_pairs": hard_pair_count,
+            "affinity_supervision": 0.0,
+            "affinity_mean": 0.0,
         }
         return total, metrics
 
@@ -675,6 +1156,7 @@ def preprocess_data_list(
     model_type: str,
     degree_cap: int,
     feature_policy: str,
+    node_label_mask: set[int] | None,
 ) -> tuple[list, int, int]:
     data_list = []
     if feature_policy == "auto":
@@ -699,6 +1181,8 @@ def preprocess_data_list(
             data.x = torch.ones((int(data.num_nodes), 1), dtype=torch.float)
         else:
             data.x = data.x.float()
+
+        data.x = mask_node_features(data.x, node_label_mask)
 
         if model_type == "gine":
             if getattr(data, "edge_attr", None) is None:
@@ -781,9 +1265,24 @@ def compute_wl_bundle(
     max_3wl_work: int,
     score_floor: float,
     hard_quantile: float,
+    node_label_mask: set[int] | None,
+    node_label_mask_name: str,
+    wl_match_mode: str,
+    soft_wl_dim: int,
+    soft_wl_epochs: int,
+    soft_wl_samples_per_graph: int,
+    soft_wl_negatives: int,
+    soft_wl_batch_size: int,
+    soft_wl_lr: float,
+    soft_wl_temperature: float,
+    soft_wl_weight_decay: float,
+    soft_wl_seed: int,
+    soft_wl_device: torch.device,
+    soft_wl_save_hard_reference: bool,
     out_prefix: Path,
 ) -> dict:
-    graphs = [build_labeled_graph(dataset[int(i)]) for i in selected]
+    graphs = [build_labeled_graph(dataset[int(i)], node_label_mask=node_label_mask) for i in selected]
+    stats, stat_names, stat_summaries = structural_stats(graphs)
     max_nodes = max(graph_size(graph) for graph in graphs) if graphs else 0
     if 3 in orders and h3 > 0 and max_nodes > max_3wl_nodes:
         raise RuntimeError(
@@ -799,9 +1298,14 @@ def compute_wl_bundle(
 
     kernels: list[np.ndarray] = []
     raw_kernels: list[np.ndarray] = []
+    kernel_names: list[str] = []
+    soft_wl_metadata: dict[str, dict] = {}
+    hard_reference_kernels: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     analyses: dict[str, dict] = {}
     covariances: dict[str, dict] = {}
     for order in orders:
+        order_start = time.time()
+        print(f"{out_prefix.name}: computing {order}-WL features", flush=True)
         if order == 1:
             features = wl1_features(graphs, h1)
         elif order == 2:
@@ -810,38 +1314,100 @@ def compute_wl_bundle(
             features = wl3_h0_features(graphs) if h3 == 0 else wl3_features(graphs, h3)
         else:
             raise ValueError(f"unsupported WL order: {order}")
-        raw_kernel, norm_kernel = kernel_from_features(features)
+        if wl_match_mode == "soft":
+            if soft_wl_save_hard_reference:
+                hard_raw_kernel, hard_norm_kernel = kernel_from_features(features)
+                hard_reference_kernels[order] = (hard_raw_kernel, hard_norm_kernel)
+            raw_kernel, norm_kernel, soft_info = soft_wl_kernel_from_features(
+                features,
+                dim=soft_wl_dim,
+                epochs=soft_wl_epochs,
+                samples_per_graph=soft_wl_samples_per_graph,
+                negative_samples=soft_wl_negatives,
+                batch_size=soft_wl_batch_size,
+                lr=soft_wl_lr,
+                temperature=soft_wl_temperature,
+                weight_decay=soft_wl_weight_decay,
+                seed=soft_wl_seed + int(order) * 1009,
+                device=soft_wl_device,
+            )
+            soft_wl_metadata[str(order)] = soft_info
+            kernel_name = f"Soft {order}-WL" if order != 3 or h3 != 0 else "Soft 3-WL(h=0)"
+        else:
+            hard_raw_kernel, hard_norm_kernel = kernel_from_features(features)
+            hard_reference_kernels[order] = (hard_raw_kernel, hard_norm_kernel)
+            raw_kernel, norm_kernel = hard_raw_kernel, hard_norm_kernel
+            kernel_name = f"{order}-WL" if order != 3 or h3 != 0 else "3-WL(h=0)"
         raw_kernels.append(raw_kernel)
         kernels.append(norm_kernel)
-        kernel_name = f"{order}-WL" if order != 3 or h3 != 0 else "3-WL(h=0)"
+        kernel_names.append(kernel_name)
         analyses[kernel_name] = analyze_kernel(norm_kernel, labels, kernel_name)
         classes, cov = covariance_matrix(norm_kernel, labels)
         covariances[kernel_name] = {
             "classes": classes.astype(int).tolist(),
             "matrix": cov.tolist(),
         }
+        print(
+            f"{out_prefix.name}: finished {kernel_name} in {time.time() - order_start:.1f}s",
+            flush=True,
+        )
 
     informative_scores, class_scalers = compute_class_scalers(kernels, labels)
     hard_thresholds = compute_hard_threshold(kernels, labels, class_scalers, quantile=hard_quantile)
+    pair_features_raw, pair_features, pair_feature_names = pair_feature_bundle(
+        kernels,
+        kernel_names,
+        stats,
+        stat_names,
+    )
 
     npz_path = out_prefix.with_suffix(".npz")
     save_dict = {
         "ids": selected,
         "labels": labels,
         "orders": np.asarray(orders, dtype=int),
+        "kernel_names": np.asarray(kernel_names),
         "informative_scores": informative_scores,
         "class_scalers": class_scalers,
         "class_weights": class_scalers,
         "hard_thresholds": hard_thresholds,
+        "pair_features": pair_features,
+        "pair_features_raw": pair_features_raw,
+        "pair_feature_names": np.asarray(pair_feature_names),
+        "graph_structural_stats": stats,
+        "graph_structural_stat_names": np.asarray(stat_names),
     }
     for order, raw_kernel, norm_kernel in zip(orders, raw_kernels, kernels):
         save_dict[f"K_{order}wl"] = raw_kernel
         save_dict[f"Knorm_{order}wl"] = norm_kernel
+        if wl_match_mode == "soft" and order in hard_reference_kernels:
+            hard_raw_kernel, hard_norm_kernel = hard_reference_kernels[order]
+            save_dict[f"Khard_{order}wl"] = hard_raw_kernel
+            save_dict[f"Knorm_hard_{order}wl"] = hard_norm_kernel
     np.savez_compressed(npz_path, **save_dict)
 
     metadata_path = out_prefix.with_suffix(".json")
     metadata = {
         "orders": orders,
+        "kernel_names": kernel_names,
+        "wl_match_mode": wl_match_mode,
+        "soft_wl": {
+            "enabled": wl_match_mode == "soft",
+            "dim": soft_wl_dim,
+            "epochs": soft_wl_epochs,
+            "samples_per_graph": soft_wl_samples_per_graph,
+            "negative_samples": soft_wl_negatives,
+            "batch_size": soft_wl_batch_size,
+            "lr": soft_wl_lr,
+            "temperature": soft_wl_temperature,
+            "weight_decay": soft_wl_weight_decay,
+            "seed": soft_wl_seed,
+            "device": str(soft_wl_device),
+            "hard_reference_saved": bool(soft_wl_save_hard_reference),
+            "orders": soft_wl_metadata,
+            "kernel": "shifted cosine of graph color embeddings: 0.5 * (cos(sum_c count_G(c) e_c, sum_c count_H(c) e_c) + 1)",
+            "training": "sampled same-graph color co-occurrence with negative sampling",
+        },
         "h": {"1": h1, "2": h2, "3": h3},
         "wl_initial_colors": "discrete node labels from data.x; one-hot rows use argmax labels",
         "max_nodes": int(max_nodes),
@@ -851,9 +1417,22 @@ def compute_wl_bundle(
         "score_floor": score_floor,
         "hard_quantile": hard_quantile,
         "hard_thresholds": hard_thresholds.tolist(),
+        "node_label_mask": sorted(int(item) for item in node_label_mask) if node_label_mask else [],
+        "node_label_mask_name": node_label_mask_name,
         "label_distribution": label_distribution(labels),
         "analyses": analyses,
         "covariances": covariances,
+        "pair_feature_names": pair_feature_names,
+        "graph_structural_stat_names": stat_names,
+        "graph_structural_stats_summary": {
+            name: {
+                "mean": float(np.mean(stats[:, idx])),
+                "std": float(np.std(stats[:, idx])),
+                "min": float(np.min(stats[:, idx])),
+                "max": float(np.max(stats[:, idx])),
+            }
+            for idx, name in enumerate(stat_names)
+        },
         "informativeness_metric": "scaler[c,k] = clip((C_k[c,c] - max_{d!=c} C_k[c,d]) / (1 - max_{d!=c} C_k[c,d]), 0, 1)",
         "npz": str(npz_path),
     }
@@ -866,10 +1445,17 @@ def compute_wl_bundle(
     return {
         "kernels": kernels,
         "orders": orders,
+        "kernel_names": kernel_names,
         "informative_scores": informative_scores,
         "class_scalers": class_scalers,
         "class_weights": class_scalers,
         "hard_thresholds": hard_thresholds,
+        "pair_features": pair_features,
+        "pair_features_raw": pair_features_raw,
+        "pair_feature_names": pair_feature_names,
+        "graph_structural_stats": stats,
+        "graph_structural_stat_names": stat_names,
+        "graph_structural_stats_per_graph": stat_summaries,
         "npz": npz_path,
         "metadata": metadata_path,
         "covariance_png": png_path,
@@ -900,6 +1486,7 @@ class TrainRecord:
     per_class_test_acc_std: str
     train_seconds: float
     wl_npz: str
+    node_label_mask: str = ""
 
 
 @torch.no_grad()
@@ -952,24 +1539,19 @@ def train_variant(
     split_tests: list[float] = []
     split_vals: list[float] = []
     split_class_tests: dict[int, list[float]] = {int(label): [] for label in np.unique(labels)}
+    learned_affinity_matrices: list[np.ndarray] = []
     start = time.time()
 
     if use_contrastive:
         kernels_tensor = torch.tensor(np.stack(wl_bundle["kernels"], axis=0), dtype=torch.float, device=device)
         class_scalers_tensor = torch.tensor(wl_bundle["class_scalers"], dtype=torch.float, device=device)
         hard_thresholds_tensor = torch.tensor(wl_bundle["hard_thresholds"], dtype=torch.float, device=device)
-        contrastive_loss = WLContrastiveLoss(
-            kernels=kernels_tensor,
-            class_scalers=class_scalers_tensor,
-            hard_thresholds=hard_thresholds_tensor,
-            tau=args.contrastive_tau,
-            wl_tau=args.wl_tau,
-            hard_logit_boost=args.hard_logit_boost,
-            hard_margin=args.hard_margin,
-            hard_margin_weight=args.hard_margin_weight,
-        ).to(device)
+        pair_features_tensor = torch.tensor(wl_bundle["pair_features"], dtype=torch.float, device=device)
     else:
-        contrastive_loss = None
+        kernels_tensor = None
+        class_scalers_tensor = None
+        hard_thresholds_tensor = None
+        pair_features_tensor = None
 
     if args.cv_folds > 1:
         splits = stratified_kfold(labels, args.cv_folds, seed=args.seed, protocol=args.cv_protocol)
@@ -1006,7 +1588,28 @@ def train_variant(
             pooling=pooling,
             projection_dim=args.projection_dim,
         ).to(device)
-        optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+        if use_contrastive:
+            contrastive_loss = WLContrastiveLoss(
+                kernels=kernels_tensor,
+                class_scalers=class_scalers_tensor,
+                hard_thresholds=hard_thresholds_tensor,
+                pair_features=pair_features_tensor,
+                affinity_mode=args.affinity_mode,
+                affinity_hidden_dim=args.affinity_hidden_dim,
+                affinity_dropout=args.affinity_dropout,
+                affinity_supervision_weight=args.affinity_supervision_weight,
+                tau=args.contrastive_tau,
+                wl_tau=args.wl_tau,
+                hard_logit_boost=args.hard_logit_boost,
+                hard_margin=args.hard_margin,
+                hard_margin_weight=args.hard_margin_weight,
+            ).to(device)
+            optimizer_params = list(model.parameters()) + list(contrastive_loss.parameters())
+        else:
+            contrastive_loss = None
+            optimizer_params = list(model.parameters())
+
+        optimizer = torch.optim.Adam(optimizer_params, lr=args.lr, weight_decay=args.weight_decay)
         scheduler = torch.optim.lr_scheduler.StepLR(
             optimizer,
             step_size=args.lr_decay_step,
@@ -1044,14 +1647,48 @@ def train_variant(
         split_tests.append(best_test)
         for label in split_class_tests:
             split_class_tests[label].append(float(best_test_per_class.get(label, math.nan)))
+        if use_contrastive and contrastive_loss is not None and args.affinity_mode == "learned":
+            full_affinity = contrastive_loss.full_affinity()
+            if full_affinity is not None:
+                learned_affinity_matrices.append(full_affinity.detach().cpu().numpy())
         print(
-            f"{dataset_name}/{model_type}/{'wlcl' if use_contrastive else 'baseline'} "
+            f"{dataset_name}/{model_type}/"
+            f"{'learned_wlcl' if use_contrastive and args.affinity_mode == 'learned' else 'wlcl' if use_contrastive else 'baseline'} "
             f"fold {split + 1}/{len(splits)}: best_val={best_val:.4f}, test_at_best_val={best_test:.4f}",
             flush=True,
         )
 
     elapsed = time.time() - start
-    variant = "wlcl" if use_contrastive else "baseline"
+    variant = "learned_wlcl" if use_contrastive and args.affinity_mode == "learned" else "wlcl" if use_contrastive else "baseline"
+    if use_contrastive and args.affinity_mode == "learned" and learned_affinity_matrices:
+        affinity = np.mean(np.stack(learned_affinity_matrices, axis=0), axis=0)
+        classes, affinity_cov = covariance_matrix(affinity, labels)
+        affinity_path = out_dir / f"learned_affinity_{safe_name(dataset_name)}_{model_type}.npy"
+        np.save(affinity_path, affinity)
+        metadata_path = Path(wl_bundle["metadata"])
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        learned = metadata.setdefault("learned_affinities", {})
+        valid = ~np.eye(len(labels), dtype=bool)
+        same = labels[:, None] == labels[None, :]
+        learned[model_type] = {
+            "variant": variant,
+            "folds_averaged": len(learned_affinity_matrices),
+            "classes": classes.astype(int).tolist(),
+            "matrix": affinity_cov.tolist(),
+            "same_label_mean": float(np.mean(affinity[same & valid])) if np.any(same & valid) else math.nan,
+            "different_label_mean": float(np.mean(affinity[(~same) & valid])) if np.any((~same) & valid) else math.nan,
+            "path": str(affinity_path),
+        }
+        metadata["affinity_module"] = {
+            "mode": args.affinity_mode,
+            "pair_feature_names": wl_bundle.get("pair_feature_names", []),
+            "hidden_dim": args.affinity_hidden_dim,
+            "dropout": args.affinity_dropout,
+            "supervision_weight": args.affinity_supervision_weight,
+            "loss_role": "learned pair-level structural affinity weights same-label contrastive positives; BCE stabilizes pair similarity from graph labels during training",
+        }
+        metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+
     per_class_mean = {
         str(label): float(np.nanmean(values))
         for label, values in split_class_tests.items()
@@ -1081,6 +1718,7 @@ def train_variant(
         per_class_test_acc_std=json.dumps(per_class_std, sort_keys=True),
         train_seconds=elapsed,
         wl_npz=str(wl_bundle["npz"]) if wl_bundle else "",
+        node_label_mask=args.node_label_mask_name,
     )
 
 
@@ -1095,14 +1733,280 @@ def resolve_models(requested: str, dataset: TUDataset) -> list[str]:
 def write_summary_csv(records: list[TrainRecord], path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(asdict(records[0]).keys()))
+        writer = csv.DictWriter(handle, fieldnames=list(asdict(records[0]).keys()), lineterminator="\n")
         writer.writeheader()
         for record in records:
             writer.writerow(asdict(record))
 
 
+def plot_matrix_panel(
+    ax,
+    matrix: np.ndarray,
+    classes: list[int] | list[str],
+    title: str,
+    *,
+    cmap: str,
+    vmin: float,
+    vmax: float,
+    fmt: str = ".2f",
+) -> None:
+    if matrix.size == 0:
+        ax.axis("off")
+        ax.set_title(title, fontsize=9, fontweight="bold")
+        ax.text(0.5, 0.5, "NA", ha="center", va="center", fontsize=8)
+        return
+    if abs(vmax - vmin) < 1.0e-12:
+        vmax = vmin + 1.0e-6
+    im = ax.imshow(matrix, cmap=cmap, aspect="auto", vmin=vmin, vmax=vmax)
+    ax.set_xticks(range(len(classes)))
+    ax.set_yticks(range(len(classes)))
+    ax.set_xticklabels([str(item) for item in classes], fontsize=6)
+    ax.set_yticklabels([str(item) for item in classes], fontsize=6)
+    ax.tick_params(length=0)
+    ax.set_title(title, fontsize=9, fontweight="bold")
+    threshold = (vmin + vmax) / 2.0
+    for i in range(matrix.shape[0]):
+        for j in range(matrix.shape[1]):
+            color = "black" if matrix[i, j] > threshold else "white"
+            ax.text(
+                j,
+                i,
+                format(float(matrix[i, j]), fmt),
+                ha="center",
+                va="center",
+                fontsize=6.4,
+                fontweight="bold",
+                color=color,
+            )
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+
+
+def covariance_info_for_order(covariances: dict, order: int, h3: int) -> tuple[str, dict | None]:
+    candidates = [f"{order}-WL", f"Soft {order}-WL"]
+    if order == 3 and h3 == 0:
+        candidates = ["3-WL(h=0)", "Soft 3-WL(h=0)", *candidates]
+    for name in candidates:
+        info = covariances.get(name)
+        if info is not None:
+            return name, info
+    return f"{order}-WL", None
+
+
+def find_record(records: list[TrainRecord], dataset: str, *, variant: str | None = None) -> TrainRecord | None:
+    candidates = [record for record in records if record.dataset == dataset]
+    if variant is not None:
+        candidates = [record for record in candidates if record.variant == variant]
+    return candidates[0] if candidates else None
+
+
+def find_variant_record(records: list[TrainRecord], dataset: str) -> TrainRecord | None:
+    preferred = ["learned_wlcl", "wlcl"]
+    for variant in preferred:
+        record = find_record(records, dataset, variant=variant)
+        if record is not None:
+            return record
+    for record in records:
+        if record.dataset == dataset and record.variant != "baseline":
+            return record
+    return None
+
+
+def plot_figure4_report(records: list[TrainRecord], args, out_dir: Path) -> Path | None:
+    datasets = []
+    for dataset_name in args.datasets:
+        if find_record(records, dataset_name, variant="baseline") and find_variant_record(records, dataset_name):
+            datasets.append(dataset_name)
+    if not datasets:
+        return None
+
+    contrastive_name = "Learned-WLCL" if args.affinity_mode == "learned" else "Scaler-WLCL"
+    gate_column = "Learned affinity" if args.affinity_mode == "learned" else "WL scaler"
+    figure_filename = (
+        "figure4_learned_affinity_report.png"
+        if args.affinity_mode == "learned"
+        else "figure4_wl_scaler_report.png"
+    )
+    fig_height = 2.35 * len(datasets) + 1.20
+    header_fraction = 0.95 / fig_height
+    fig = plt.figure(figsize=(22, fig_height))
+    grid = fig.add_gridspec(
+        len(datasets),
+        6,
+        left=0.035,
+        right=0.99,
+        top=1.0 - header_fraction,
+        bottom=0.055,
+        wspace=0.42,
+        hspace=0.55,
+        width_ratios=[1.28, 1.0, 1.0, 1.0, 0.92, 1.22],
+    )
+    fig.suptitle(
+        f"GIN vs GIN+{contrastive_name} with 1/2/3-WL h={args.h1}/{args.h2}/{args.h3}",
+        fontsize=16,
+        fontweight="bold",
+        y=1.0 - (0.13 / fig_height),
+    )
+    fig.text(
+        0.5,
+        1.0 - (0.43 / fig_height),
+        (
+            f"Pair gate input: WL similarities + connected components, size, triangles, cycle rank. "
+            f"Mode={args.affinity_mode}, max_graphs={args.max_graphs}, max_nodes={args.max_nodes}, "
+            f"{args.cv_folds or args.splits} split(s), {args.epochs} epochs."
+            if args.affinity_mode == "learned"
+            else (
+                f"WLCL weights come from WL covariance informativeness. "
+                f"Mode={args.affinity_mode}, max_graphs={args.max_graphs}, max_nodes={args.max_nodes}, "
+                f"{args.cv_folds or args.splits} split(s), {args.epochs} epochs."
+            )
+        ),
+        ha="center",
+        va="center",
+        fontsize=8,
+        color="#444444",
+    )
+
+    column_titles = [
+        "Dataset / overall",
+        "1-WL covariance",
+        "2-WL covariance",
+        "3-WL covariance",
+        gate_column,
+        "Per-class test accuracy",
+    ]
+
+    for row, dataset_name in enumerate(datasets):
+        baseline = find_record(records, dataset_name, variant="baseline")
+        variant = find_variant_record(records, dataset_name)
+        metadata_path = out_dir / f"wl_{safe_name(dataset_name)}.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.exists() else {}
+
+        axes = [fig.add_subplot(grid[row, col]) for col in range(6)]
+        if row == 0:
+            for ax, title in zip(axes, column_titles):
+                ax.set_title(title, fontsize=9, fontweight="bold", pad=14)
+
+        ax = axes[0]
+        ax.axis("off")
+        delta = variant.test_acc_mean - baseline.test_acc_mean
+        delta_color = "#00876c" if delta >= 0 else "#c43b3b"
+        display_name = "PTC_MR (PTC)" if dataset_name == "PTC_MR" else dataset_name
+        ax.text(0.0, 0.90, display_name, fontsize=9.2, fontweight="bold", ha="left", va="top")
+        ax.text(0.0, 0.67, f"GIN:  {baseline.test_acc_mean:.3f}", fontsize=8, ha="left", va="top")
+        ax.text(0.0, 0.50, f"WLCL: {variant.test_acc_mean:.3f}", fontsize=8, ha="left", va="top")
+        ax.text(0.0, 0.33, f"Delta: {delta:+.3f}", fontsize=8, fontweight="bold", color=delta_color, ha="left", va="top")
+        ax.text(
+            0.0,
+            0.12,
+            f"selected={variant.selected_graphs}, max_nodes={variant.max_nodes_selected}",
+            fontsize=6.3,
+            color="#666666",
+            ha="left",
+            va="top",
+        )
+
+        covariances = metadata.get("covariances", {})
+        cov_values = []
+        for order in [1, 2, 3]:
+            _, info = covariance_info_for_order(covariances, order, args.h3)
+            if info is not None:
+                cov_values.append(np.asarray(info["matrix"], dtype=float))
+        if cov_values:
+            cov_vmin = float(min(np.min(item) for item in cov_values))
+            cov_vmax = float(max(np.max(item) for item in cov_values))
+        else:
+            cov_vmin, cov_vmax = 0.0, 1.0
+
+        for col, order in enumerate([1, 2, 3], start=1):
+            order_name, info = covariance_info_for_order(covariances, order, args.h3)
+            if info is None:
+                plot_matrix_panel(axes[col], np.asarray([]), [], order_name, cmap="viridis", vmin=0.0, vmax=1.0)
+                continue
+            plot_matrix_panel(
+                axes[col],
+                np.asarray(info["matrix"], dtype=float),
+                [int(item) for item in info["classes"]],
+                order_name,
+                cmap="viridis",
+                vmin=cov_vmin,
+                vmax=cov_vmax,
+            )
+
+        learned = metadata.get("learned_affinities", {})
+        affinity_info = learned.get(variant.model) or (next(iter(learned.values())) if learned else None)
+        if affinity_info:
+            plot_matrix_panel(
+                axes[4],
+                np.asarray(affinity_info["matrix"], dtype=float),
+                [int(item) for item in affinity_info["classes"]],
+                "a_ij",
+                cmap="YlGnBu",
+                vmin=0.0,
+                vmax=1.0,
+            )
+            axes[4].set_xlabel(
+                f"same {affinity_info.get('same_label_mean', math.nan):.2f} / diff {affinity_info.get('different_label_mean', math.nan):.2f}",
+                fontsize=6,
+            )
+        else:
+            npz_path = metadata.get("npz", "")
+            if npz_path and Path(npz_path).exists():
+                npz_data = np.load(npz_path)
+                scalers = np.asarray(npz_data["class_scalers"], dtype=float)
+                if "kernel_names" in npz_data:
+                    orders = [str(item) for item in npz_data["kernel_names"]]
+                else:
+                    orders = [f"{int(order)}WL" for order in npz_data["orders"]]
+                plot_matrix_panel(
+                    axes[4],
+                    scalers,
+                    list(range(scalers.shape[0])),
+                    "WL scaler",
+                    cmap="YlGnBu",
+                    vmin=0.0,
+                    vmax=max(1.0e-6, float(np.max(scalers))),
+                )
+                axes[4].set_xticks(range(len(orders)))
+                axes[4].set_xticklabels(orders, fontsize=6)
+            else:
+                plot_matrix_panel(axes[4], np.asarray([]), [], "a_ij", cmap="YlGnBu", vmin=0.0, vmax=1.0)
+
+        ax = axes[5]
+        ax.axis("off")
+        base_means = json.loads(baseline.per_class_test_acc_mean)
+        var_means = json.loads(variant.per_class_test_acc_mean)
+        labels = sorted(set(base_means) | set(var_means), key=lambda item: int(item))
+        ax.text(0.02, 0.90, "class   GIN   WLCL  delta", family="monospace", fontsize=6.8, fontweight="bold")
+        y = 0.72
+        for label in labels:
+            base = float(base_means.get(label, math.nan))
+            current = float(var_means.get(label, math.nan))
+            class_delta = current - base
+            color = "#00876c" if class_delta >= 0 else "#c43b3b"
+            ax.text(
+                0.02,
+                y,
+                f"{int(label):>5}  {base:>5.3f} {current:>5.3f} {class_delta:>+6.3f}",
+                family="monospace",
+                fontsize=6.8,
+                color=color,
+            )
+            y -= 0.18
+
+    out_path = out_dir / figure_filename
+    fig.savefig(out_path, dpi=170, bbox_inches="tight")
+    plt.close(fig)
+    return out_path
+
+
 def write_report(records: list[TrainRecord], process_log: list[str], args, out_dir: Path, failures: list[dict]) -> Path:
     report_path = out_dir / "GIN_GINE_WL_REPORT.md"
+    figure_candidates = [
+        out_dir / "figure4_wl_scaler_report.png",
+        out_dir / "figure4_learned_affinity_report.png",
+    ]
+    figure_path = next((path for path in figure_candidates if path.exists()), None)
     lines: list[str] = [
         "# GIN/GINE + WL-Guided Contrastive Learning Report",
         "",
@@ -1118,6 +2022,23 @@ def write_report(records: list[TrainRecord], process_log: list[str], args, out_d
             "## Assumed Formulas",
             "",
             "The shared encoder follows the requested Figure 3 structure: `G -> encoder -> h_G`, then `h_G -> classifier -> y_hat` and `h_G -> projection head -> z_G`.",
+            "",
+            "When `--affinity-mode learned` is enabled, WLCL uses a learned pair-level structural affinity gate:",
+            "",
+            "```text",
+            "x_ij = [K_ij^1WL, K_ij^2WL, K_ij^3WL, |cc_i-cc_j|, |log n_i-log n_j|, |tri_i-tri_j|, |cycle_i-cycle_j|]",
+            "a_ij = sigmoid(MLP(x_ij))",
+            "q_ij = a_ij / sum_p a_ip  for same-label positives p != i",
+            "```",
+            "",
+            "The affinity head is trained only as a pair-similarity/gating module. It is not used at inference, and it does not replace the graph classifier head.",
+            "",
+            "When `--wl-match-mode soft` is enabled, each WL color receives a learned embedding from sampled same-graph color co-occurrence. The active WL kernel is the shifted cosine between graph color-embedding sums:",
+            "",
+            "```text",
+            "s_G = sum_c count_G(c) e_c",
+            "K_soft(G,H) = 0.5 * (cos(s_G, s_H) + 1)",
+            "```",
             "",
             "For class `c` and WL order `k`, informativeness is computed from the WL-label covariance matrix:",
             "",
@@ -1164,8 +2085,13 @@ def write_report(records: list[TrainRecord], process_log: list[str], args, out_d
             f"- Hidden dim / layers: {args.hidden_dim} / {args.num_layers}",
             f"- Feature policy: {args.feature_policy}",
             f"- Pooling: {args.pooling}",
+            f"- Node label mask: {args.node_label_mask_name}",
             f"- WL orders: {', '.join(str(x) for x in args.wl_orders)}",
+            f"- WL match mode: {args.wl_match_mode}",
             f"- WL h1/h2/h3: {args.h1}/{args.h2}/{args.h3}",
+            f"- Soft WL dim/epochs/samples/negatives: {args.soft_wl_dim}/{args.soft_wl_epochs}/{args.soft_wl_samples_per_graph}/{args.soft_wl_negatives}",
+            f"- Affinity mode: {args.affinity_mode}",
+            f"- Affinity hidden/dropout/supervision: {args.affinity_hidden_dim}/{args.affinity_dropout}/{args.affinity_supervision_weight}",
             f"- Max graphs: {args.max_graphs}",
             f"- Max nodes: {args.max_nodes}",
             f"- Max 3-WL nodes: {args.max_3wl_nodes}",
@@ -1265,6 +2191,20 @@ def write_report(records: list[TrainRecord], process_log: list[str], args, out_d
                     "",
                 ]
             )
+            if metadata.get("learned_affinities"):
+                lines.extend(["#### Learned Structural Affinity", ""])
+                for model_name, affinity_info in metadata["learned_affinities"].items():
+                    lines.extend(
+                        [
+                            f"##### {model_name}",
+                            f"- Same-label mean: {format_float(affinity_info.get('same_label_mean', math.nan))}",
+                            f"- Different-label mean: {format_float(affinity_info.get('different_label_mean', math.nan))}",
+                            "```text",
+                            matrix_block(affinity_info["classes"], affinity_info["matrix"]),
+                            "```",
+                            "",
+                        ]
+                    )
             for kernel_name, cov_info in metadata.get("covariances", {}).items():
                 lines.extend(
                     [
@@ -1277,6 +2217,7 @@ def write_report(records: list[TrainRecord], process_log: list[str], args, out_d
                 )
             scaler_rows = []
             orders = metadata.get("orders", [])
+            kernel_names = metadata.get("kernel_names") or [f"{order}-WL" for order in orders]
             npz_path = metadata.get("npz")
             if npz_path and Path(npz_path).exists():
                 npz_data = np.load(npz_path)
@@ -1287,8 +2228,8 @@ def write_report(records: list[TrainRecord], process_log: list[str], args, out_d
                         scaler_rows.append(cells)
             if scaler_rows:
                 lines.extend(["#### Class/K-WL Scalers", ""])
-                header = "| Class | " + " | ".join(f"{order}-WL" for order in orders) + " |"
-                sep = "|---:|" + "".join("---:|" for _ in orders)
+                header = "| Class | " + " | ".join(str(name) for name in kernel_names[: len(scaler_rows[0]) - 1]) + " |"
+                sep = "|---:|" + "".join("---:|" for _ in range(len(scaler_rows[0]) - 1))
                 lines.extend([header, sep])
                 for row in scaler_rows:
                     lines.append("| " + " | ".join(row) + " |")
@@ -1306,6 +2247,7 @@ def write_report(records: list[TrainRecord], process_log: list[str], args, out_d
             "",
             f"- Summary CSV: `{(out_dir / 'summary.csv').as_posix()}`",
             f"- Summary JSON: `{(out_dir / 'summary.json').as_posix()}`",
+            f"- Figure-4 PNG: `{figure_path.as_posix()}`" if figure_path else "- Figure-4 PNG: `not generated`",
             f"- This report: `{report_path.as_posix()}`",
         ]
     )
@@ -1325,6 +2267,8 @@ def parse_args():
     parser.add_argument("--max-nodes", type=int, default=None)
     parser.add_argument("--degree-cap", type=int, default=100)
     parser.add_argument("--feature-policy", choices=["auto", "gin-paper", "degree", "constant", "provided"], default="gin-paper")
+    parser.add_argument("--node-label-mask", nargs="*", type=int, default=[])
+    parser.add_argument("--node-label-mask-name", type=str, default="")
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--splits", type=int, default=1)
     parser.add_argument("--cv-folds", type=int, default=0)
@@ -1344,11 +2288,27 @@ def parse_args():
     parser.add_argument("--weight-decay", type=float, default=0.0)
     parser.add_argument("--wl-orders", nargs="*", type=int, default=[1, 2, 3])
     parser.add_argument("--h1", type=int, default=3)
-    parser.add_argument("--h2", type=int, default=1)
-    parser.add_argument("--h3", type=int, default=1)
+    parser.add_argument("--h2", type=int, default=2)
+    parser.add_argument("--h3", type=int, default=2)
     parser.add_argument("--max-3wl-nodes", type=int, default=18)
     parser.add_argument("--max-3wl-work", type=int, default=0)
     parser.add_argument("--wl-score-floor", type=float, default=0.02)
+    parser.add_argument("--wl-match-mode", choices=["hard", "soft"], default="hard")
+    parser.add_argument("--soft-wl-dim", type=int, default=64)
+    parser.add_argument("--soft-wl-epochs", type=int, default=5)
+    parser.add_argument("--soft-wl-samples-per-graph", type=int, default=64)
+    parser.add_argument("--soft-wl-negatives", type=int, default=5)
+    parser.add_argument("--soft-wl-batch-size", type=int, default=65536)
+    parser.add_argument("--soft-wl-lr", type=float, default=0.01)
+    parser.add_argument("--soft-wl-temperature", type=float, default=1.0)
+    parser.add_argument("--soft-wl-weight-decay", type=float, default=1.0e-5)
+    parser.add_argument("--soft-wl-seed", type=int, default=None)
+    parser.add_argument("--soft-wl-device", choices=["auto", "cuda", "cpu"], default="auto")
+    parser.add_argument("--soft-wl-save-hard-reference", action="store_true")
+    parser.add_argument("--affinity-mode", choices=["fixed", "learned"], default="fixed")
+    parser.add_argument("--affinity-hidden-dim", type=int, default=32)
+    parser.add_argument("--affinity-dropout", type=float, default=0.1)
+    parser.add_argument("--affinity-supervision-weight", type=float, default=0.2)
     parser.add_argument("--contrastive-weight", type=float, default=0.1)
     parser.add_argument("--contrastive-tau", type=float, default=0.2)
     parser.add_argument("--wl-tau", type=float, default=0.2)
@@ -1357,19 +2317,31 @@ def parse_args():
     parser.add_argument("--hard-margin", type=float, default=0.0)
     parser.add_argument("--hard-margin-weight", type=float, default=1.0)
     parser.add_argument("--save-models", action="store_true")
+    parser.add_argument("--no-figure4", action="store_true")
     parser.add_argument("--no-cuda", action="store_true")
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
+    if args.soft_wl_seed is None:
+        args.soft_wl_seed = args.seed
+    node_label_mask = set(int(item) for item in args.node_label_mask)
+    if args.node_label_mask_name:
+        args.node_label_mask_name = args.node_label_mask_name
+    elif node_label_mask:
+        args.node_label_mask_name = "mask_" + "_".join(str(item) for item in sorted(node_label_mask))
+    else:
+        args.node_label_mask_name = "none"
     run_name = args.run_name or time.strftime("%Y%m%d_%H%M%S")
     out_dir = args.results_dir / run_name
     out_dir.mkdir(parents=True, exist_ok=True)
 
     device = torch.device("cuda" if torch.cuda.is_available() and not args.no_cuda else "cpu")
+    soft_wl_device = resolve_soft_wl_device(args.soft_wl_device, args.no_cuda)
     process_log = [
         f"Using device: {device}",
+        f"Using soft-WL device: {soft_wl_device}",
         "Using PyG GINConv/GINEConv as the local GIN/GINE implementation.",
         "Baseline variant optimizes only cross-entropy.",
         "WLCL variant adds the Figure-3 projection head and WL-guided contrastive loss.",
@@ -1420,6 +2392,20 @@ def main() -> None:
                     max_3wl_work=args.max_3wl_work,
                     score_floor=args.wl_score_floor,
                     hard_quantile=args.hard_quantile,
+                    node_label_mask=node_label_mask,
+                    node_label_mask_name=args.node_label_mask_name,
+                    wl_match_mode=args.wl_match_mode,
+                    soft_wl_dim=args.soft_wl_dim,
+                    soft_wl_epochs=args.soft_wl_epochs,
+                    soft_wl_samples_per_graph=args.soft_wl_samples_per_graph,
+                    soft_wl_negatives=args.soft_wl_negatives,
+                    soft_wl_batch_size=args.soft_wl_batch_size,
+                    soft_wl_lr=args.soft_wl_lr,
+                    soft_wl_temperature=args.soft_wl_temperature,
+                    soft_wl_weight_decay=args.soft_wl_weight_decay,
+                    soft_wl_seed=args.soft_wl_seed,
+                    soft_wl_device=soft_wl_device,
+                    soft_wl_save_hard_reference=args.soft_wl_save_hard_reference,
                     out_prefix=wl_prefix,
                 )
                 process_log.append(
@@ -1434,6 +2420,7 @@ def main() -> None:
                     model_type=model_type,
                     degree_cap=args.degree_cap,
                     feature_policy=args.feature_policy,
+                    node_label_mask=node_label_mask,
                 )
                 variants: Iterable[bool]
                 if args.mode == "baseline":
@@ -1480,9 +2467,16 @@ def main() -> None:
     summary_json = out_dir / "summary.json"
     write_summary_csv(records, summary_csv)
     summary_json.write_text(json.dumps([asdict(record) for record in records], indent=2), encoding="utf-8")
+    figure4_path = None
+    if not args.no_figure4:
+        figure4_path = plot_figure4_report(records, args, out_dir)
+        if figure4_path is not None:
+            process_log.append(f"Saved Figure-4-style learned affinity report to {figure4_path}.")
     report_path = write_report(records, process_log, args, out_dir, failures)
     print(f"Saved summary CSV to {summary_csv}")
     print(f"Saved summary JSON to {summary_json}")
+    if figure4_path is not None:
+        print(f"Saved Figure-4-style PNG to {figure4_path}")
     print(f"Saved report to {report_path}")
     if failures:
         print("Failures/skips:")

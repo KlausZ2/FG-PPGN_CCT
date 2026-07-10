@@ -1,0 +1,25 @@
+[
+  {
+    "dataset": "MUTAG",
+    "model": "gin",
+    "variant": "wlcl",
+    "total_graphs": 188,
+    "selected_graphs": 188,
+    "class_distribution": "0:63, 1:125",
+    "max_nodes_selected": 28,
+    "edge_features": 0,
+    "node_features": 7,
+    "splits": 5,
+    "epochs": 50,
+    "batch_size": 128,
+    "test_acc_mean": 0.7445234708392603,
+    "test_acc_std": 0.07130191058542665,
+    "val_acc_mean": 0.7660028449502134,
+    "val_acc_std": 0.05623726145311747,
+    "per_class_test_acc_mean": "{\"0\": 0.36410256410256403, \"1\": 0.9359999999999999}",
+    "per_class_test_acc_std": "{\"0\": 0.20542446554722954, \"1\": 0.05986651818838307}",
+    "train_seconds": 9.915709257125854,
+    "wl_npz": "results/gin_gine_wl/soft_best_h_previous_masks_5fold_50ep_mutag_mask_0_3/wl_mutag.npz",
+    "node_label_mask": "mask_0_3"
+  }
+]

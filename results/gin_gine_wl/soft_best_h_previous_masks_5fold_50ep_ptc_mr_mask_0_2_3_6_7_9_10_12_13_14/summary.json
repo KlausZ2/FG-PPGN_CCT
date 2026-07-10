@@ -1,0 +1,25 @@
+[
+  {
+    "dataset": "PTC_MR",
+    "model": "gin",
+    "variant": "wlcl",
+    "total_graphs": 344,
+    "selected_graphs": 344,
+    "class_distribution": "0:192, 1:152",
+    "max_nodes_selected": 64,
+    "edge_features": 0,
+    "node_features": 18,
+    "splits": 5,
+    "epochs": 50,
+    "batch_size": 128,
+    "test_acc_mean": 0.5611764705882354,
+    "test_acc_std": 0.06824678050442884,
+    "val_acc_mean": 0.6398319327731092,
+    "val_acc_std": 0.051899448120415796,
+    "per_class_test_acc_mean": "{\"0\": 0.875033738191633, \"1\": 0.16473118279569893}",
+    "per_class_test_acc_std": "{\"0\": 0.14518396502130831, \"1\": 0.0563399817925698}",
+    "train_seconds": 14.376026630401611,
+    "wl_npz": "results/gin_gine_wl/soft_best_h_previous_masks_5fold_50ep_ptc_mr_mask_0_2_3_6_7_9_10_12_13_14/wl_ptc_mr.npz",
+    "node_label_mask": "mask_0_2_3_6_7_9_10_12_13_14"
+  }
+]

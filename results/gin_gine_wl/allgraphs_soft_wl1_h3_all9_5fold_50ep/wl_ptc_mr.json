@@ -1,0 +1,137 @@
+{
+  "orders": [
+    1
+  ],
+  "kernel_names": [
+    "Soft 1-WL"
+  ],
+  "wl_match_mode": "soft",
+  "soft_wl": {
+    "enabled": true,
+    "dim": 64,
+    "epochs": 5,
+    "samples_per_graph": 64,
+    "negative_samples": 5,
+    "batch_size": 65536,
+    "lr": 0.01,
+    "temperature": 1.0,
+    "weight_decay": 1e-05,
+    "seed": 7,
+    "device": "cuda",
+    "hard_reference_saved": false,
+    "orders": {
+      "1": {
+        "num_colors": 2915,
+        "dim": 64,
+        "epochs": 5,
+        "samples_per_graph": 64,
+        "negative_samples": 5,
+        "batch_size": 65536,
+        "lr": 0.01,
+        "temperature": 1.0,
+        "weight_decay": 1e-05,
+        "seed": 1016,
+        "device": "cuda",
+        "positive_pairs_sampled": 110047,
+        "final_loss": 1.3641482591629028,
+        "seconds": 1.5327777862548828,
+        "graph_feature_nnz": 9573
+      }
+    },
+    "kernel": "shifted cosine of graph color embeddings: 0.5 * (cos(sum_c count_G(c) e_c, sum_c count_H(c) e_c) + 1)",
+    "training": "sampled same-graph color co-occurrence with negative sampling"
+  },
+  "h": {
+    "1": 3,
+    "2": 2,
+    "3": 2
+  },
+  "wl_initial_colors": "discrete node labels from data.x; one-hot rows use argmax labels",
+  "max_nodes": 64,
+  "estimated_3wl_work_sum_n4": 104949477,
+  "score_floor": 0.02,
+  "hard_quantile": 0.9,
+  "hard_thresholds": [
+    [
+      0.9386798739433289
+    ],
+    [
+      0.9386798739433289
+    ]
+  ],
+  "node_label_mask": [],
+  "node_label_mask_name": "none",
+  "label_distribution": "0:192, 1:152",
+  "analyses": {
+    "Soft 1-WL": {
+      "kernel": "Soft 1-WL",
+      "same_count": 29812,
+      "diff_count": 29184,
+      "same_mean": 0.7922896741811067,
+      "diff_mean": 0.785599520179778,
+      "mean_diff": 0.006690154001328774,
+      "ratio": 1.0085159853455585,
+      "p_value": 3.330217782133158e-09
+    }
+  },
+  "covariances": {
+    "Soft 1-WL": {
+      "classes": [
+        0,
+        1
+      ],
+      "matrix": [
+        [
+          0.8106250762939453,
+          0.7855994701385498
+        ],
+        [
+          0.7855995297431946,
+          0.7661269903182983
+        ]
+      ]
+    }
+  },
+  "pair_feature_names": [
+    "Soft 1-WL",
+    "|cc_i-cc_j|",
+    "|log n_i-log n_j|",
+    "|tri_i-tri_j|",
+    "|cycle_i-cycle_j|"
+  ],
+  "graph_structural_stat_names": [
+    "components",
+    "nodes",
+    "triangles",
+    "cycle_rank"
+  ],
+  "graph_structural_stats_summary": {
+    "components": {
+      "mean": 1.0,
+      "std": 0.0,
+      "min": 1.0,
+      "max": 1.0
+    },
+    "nodes": {
+      "mean": 14.287790697674419,
+      "std": 9.018796379907856,
+      "min": 2.0,
+      "max": 64.0
+    },
+    "triangles": {
+      "mean": 0.0436046511627907,
+      "std": 0.266032052583185,
+      "min": 0.0,
+      "max": 3.0
+    },
+    "cycle_rank": {
+      "mean": 1.4040697674418605,
+      "std": 1.367005620773202,
+      "min": 0.0,
+      "max": 8.0
+    }
+  },
+  "informativeness_metric": "scaler[c,k] = clip((C_k[c,c] - max_{d!=c} C_k[c,d]) / (1 - max_{d!=c} C_k[c,d]), 0, 1)",
+  "npz": "results/gin_gine_wl/allgraphs_soft_wl1_h3_all9_5fold_50ep/wl_ptc_mr.npz",
+  "covariance_png": "results/gin_gine_wl/allgraphs_soft_wl1_h3_all9_5fold_50ep/wl_cov_ptc_mr.png"
+}

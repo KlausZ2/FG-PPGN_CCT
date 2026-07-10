@@ -1,0 +1,193 @@
+{
+  "orders": [
+    1,
+    2
+  ],
+  "kernel_names": [
+    "Soft 1-WL",
+    "Soft 2-WL"
+  ],
+  "wl_match_mode": "soft",
+  "soft_wl": {
+    "enabled": true,
+    "dim": 64,
+    "epochs": 5,
+    "samples_per_graph": 64,
+    "negative_samples": 5,
+    "batch_size": 65536,
+    "lr": 0.01,
+    "temperature": 1.0,
+    "weight_decay": 1e-05,
+    "seed": 7,
+    "device": "cuda",
+    "hard_reference_saved": false,
+    "orders": {
+      "1": {
+        "num_colors": 15629,
+        "dim": 64,
+        "epochs": 5,
+        "samples_per_graph": 64,
+        "negative_samples": 5,
+        "batch_size": 65536,
+        "lr": 0.01,
+        "temperature": 1.0,
+        "weight_decay": 1e-05,
+        "seed": 1016,
+        "device": "cuda",
+        "positive_pairs_sampled": 110079,
+        "final_loss": 1.3787205219268799,
+        "seconds": 2.657979726791382,
+        "graph_feature_nnz": 23829
+      },
+      "2": {
+        "num_colors": 199162,
+        "dim": 64,
+        "epochs": 5,
+        "samples_per_graph": 64,
+        "negative_samples": 5,
+        "batch_size": 65536,
+        "lr": 0.01,
+        "temperature": 1.0,
+        "weight_decay": 1e-05,
+        "seed": 2025,
+        "device": "cuda",
+        "positive_pairs_sampled": 110080,
+        "final_loss": 1.385765552520752,
+        "seconds": 0.2729208469390869,
+        "graph_feature_nnz": 210158
+      }
+    },
+    "kernel": "shifted cosine of graph color embeddings: 0.5 * (cos(sum_c count_G(c) e_c, sum_c count_H(c) e_c) + 1)",
+    "training": "sampled same-graph color co-occurrence with negative sampling"
+  },
+  "h": {
+    "1": 7,
+    "2": 4,
+    "3": 2
+  },
+  "wl_initial_colors": "discrete node labels from data.x; one-hot rows use argmax labels",
+  "max_nodes": 64,
+  "estimated_3wl_work_sum_n4": 104949477,
+  "score_floor": 0.02,
+  "hard_quantile": 0.9,
+  "hard_thresholds": [
+    [
+      0.8488517999649048,
+      0.9198429584503174
+    ],
+    [
+      0.8488517999649048,
+      0.9198429584503174
+    ]
+  ],
+  "node_label_mask": [
+    1,
+    3,
+    11,
+    13,
+    15,
+    16,
+    17
+  ],
+  "node_label_mask_name": "mask_1_3_11_13_15_16_17",
+  "label_distribution": "0:192, 1:152",
+  "analyses": {
+    "Soft 1-WL": {
+      "kernel": "Soft 1-WL",
+      "same_count": 29812,
+      "diff_count": 29184,
+      "same_mean": 0.722759693706058,
+      "diff_mean": 0.718241558938181,
+      "mean_diff": 0.004518134767876991,
+      "ratio": 1.0062905504584787,
+      "p_value": 1.7844051436105437e-07
+    },
+    "Soft 2-WL": {
+      "kernel": "Soft 2-WL",
+      "same_count": 29812,
+      "diff_count": 29184,
+      "same_mean": 0.787170854265036,
+      "diff_mean": 0.7805464567653345,
+      "mean_diff": 0.006624397499701451,
+      "ratio": 1.0084868715273574,
+      "p_value": 1.561199971123095e-10
+    }
+  },
+  "covariances": {
+    "Soft 1-WL": {
+      "classes": [
+        0,
+        1
+      ],
+      "matrix": [
+        [
+          0.736217737197876,
+          0.7182415723800659
+        ],
+        [
+          0.7182415127754211,
+          0.7054144144058228
+        ]
+      ]
+    },
+    "Soft 2-WL": {
+      "classes": [
+        0,
+        1
+      ],
+      "matrix": [
+        [
+          0.8057036995887756,
+          0.7805464863777161
+        ],
+        [
+          0.7805464863777161,
+          0.760769248008728
+        ]
+      ]
+    }
+  },
+  "pair_feature_names": [
+    "Soft 1-WL",
+    "Soft 2-WL",
+    "|cc_i-cc_j|",
+    "|log n_i-log n_j|",
+    "|tri_i-tri_j|",
+    "|cycle_i-cycle_j|"
+  ],
+  "graph_structural_stat_names": [
+    "components",
+    "nodes",
+    "triangles",
+    "cycle_rank"
+  ],
+  "graph_structural_stats_summary": {
+    "components": {
+      "mean": 1.0,
+      "std": 0.0,
+      "min": 1.0,
+      "max": 1.0
+    },
+    "nodes": {
+      "mean": 14.287790697674419,
+      "std": 9.018796379907856,
+      "min": 2.0,
+      "max": 64.0
+    },
+    "triangles": {
+      "mean": 0.0436046511627907,
+      "std": 0.266032052583185,
+      "min": 0.0,
+      "max": 3.0
+    },
+    "cycle_rank": {
+      "mean": 1.4040697674418605,
+      "std": 1.367005620773202,
+      "min": 0.0,
+      "max": 8.0
+    }
+  },
+  "informativeness_metric": "scaler[c,k] = clip((C_k[c,c] - max_{d!=c} C_k[c,d]) / (1 - max_{d!=c} C_k[c,d]), 0, 1)",
+  "npz": "results/gin_gine_wl/soft_best_h_previous_masks_5fold_50ep_ptc_mr_mask_1_3_11_13_15_16_17/wl_ptc_mr.npz",
+  "covariance_png": "results/gin_gine_wl/soft_best_h_previous_masks_5fold_50ep_ptc_mr_mask_1_3_11_13_15_16_17/wl_cov_ptc_mr.png"
+}

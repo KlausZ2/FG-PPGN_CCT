@@ -1,0 +1,121 @@
+dataset,mask_index,mask_size,mask_labels,h1,h2,soft_wlcl_acc,soft_wlcl_std,selected_graphs,max_nodes_selected,train_seconds,run_dir
+MUTAG,0,0,[],4,2,0.7978662873399716,0.06642121049462868,188,28,9.674624919891357,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_no_mask
+MUTAG,1,1,[0],4,2,0.7603129445234708,0.08398146540643026,188,28,9.904027938842773,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0
+MUTAG,2,1,[1],4,2,0.8139402560455192,0.07290042672865393,188,28,9.808907508850098,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1
+MUTAG,3,1,[2],4,2,0.7661450924608819,0.037520460624438964,188,28,10.410658836364746,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_2
+MUTAG,4,1,[3],4,2,0.8085348506401138,0.0777788264241492,188,28,10.032125234603882,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_3
+MUTAG,5,1,[4],4,2,0.7978662873399716,0.06430216865178391,188,28,9.921554327011108,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_4
+MUTAG,6,1,[5],4,2,0.8036984352773826,0.06738239205792511,188,28,9.739047288894653,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_5
+MUTAG,7,1,[6],4,2,0.8083926031294453,0.07422485465830198,188,28,10.285513401031494,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_6
+MUTAG,8,2,"[0, 1]",4,2,0.7604551920341395,0.04499925300888744,188,28,9.99509048461914,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1
+MUTAG,9,2,"[0, 2]",4,2,0.6968705547652916,0.025865588922175126,188,28,9.53808045387268,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_2
+MUTAG,10,2,"[0, 3]",4,2,0.7445234708392603,0.07130191058542665,188,28,10.166921138763428,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_3
+MUTAG,11,2,"[0, 4]",4,2,0.7123755334281651,0.06601970403215968,188,28,10.445547819137573,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_4
+MUTAG,12,2,"[0, 5]",4,2,0.7770981507823613,0.05757001212015376,188,28,10.169687986373901,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_5
+MUTAG,13,2,"[0, 6]",4,2,0.669701280227596,0.05793264545053897,188,28,10.77177095413208,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_6
+MUTAG,14,2,"[1, 2]",4,2,0.7978662873399716,0.012868486916527618,188,28,10.661319494247437,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_2
+MUTAG,15,2,"[1, 3]",4,2,0.7928876244665719,0.05342601382999182,188,28,9.922223806381226,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_3
+MUTAG,16,2,"[1, 4]",4,2,0.8139402560455192,0.06695854901707413,188,28,11.459421396255493,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_4
+MUTAG,17,2,"[1, 5]",4,2,0.8086770981507824,0.07352421432760253,188,28,9.795088052749634,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_5
+MUTAG,18,2,"[1, 6]",4,2,0.8032716927453769,0.05928769762847406,188,28,9.88765835762024,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_6
+MUTAG,19,2,"[2, 3]",4,2,0.7874822190611666,0.06475215432816725,188,28,10.578332662582397,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_2_3
+MUTAG,20,2,"[2, 4]",4,2,0.7657183499288762,0.04050333947379884,188,28,11.639343976974487,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_2_4
+MUTAG,21,2,"[2, 5]",4,2,0.7763869132290184,0.049881235046825616,188,28,11.45841097831726,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_2_5
+MUTAG,22,2,"[2, 6]",4,2,0.7658605974395448,0.0315244361831892,188,28,10.426864385604858,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_2_6
+MUTAG,23,2,"[3, 4]",4,2,0.8193456614509247,0.06937683947324236,188,28,9.666863441467285,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_3_4
+MUTAG,24,2,"[3, 5]",4,2,0.8248933143669985,0.06942115743057464,188,28,9.961206436157227,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_3_5
+MUTAG,25,2,"[3, 6]",4,2,0.8085348506401138,0.07413183674656466,188,28,10.140440940856934,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_3_6
+MUTAG,26,2,"[4, 5]",4,2,0.7927453769559032,0.07981162908410919,188,28,9.746618509292603,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_4_5
+MUTAG,27,2,"[4, 6]",4,2,0.7870554765291607,0.05068803971850942,188,28,10.04483437538147,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_4_6
+MUTAG,28,2,"[5, 6]",4,2,0.8035561877667142,0.07188553635019825,188,28,10.086942195892334,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_5_6
+MUTAG,29,3,"[0, 1, 2]",4,2,0.7281650071123755,0.06378083978877064,188,28,9.996209621429443,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_2
+MUTAG,30,3,"[0, 1, 3]",4,2,0.733854907539118,0.08703455526368137,188,28,9.476494073867798,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_3
+MUTAG,31,3,"[0, 1, 4]",4,2,0.7285917496443812,0.03988159542232517,188,28,10.021789073944092,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_4
+MUTAG,32,3,"[0, 1, 5]",4,2,0.6761024182076814,0.12599677142287777,188,28,10.615256309509277,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_5
+MUTAG,33,3,"[0, 1, 6]",4,2,0.7230440967283073,0.06330030207597255,188,28,9.357718229293823,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_6
+MUTAG,34,3,"[0, 2, 3]",4,2,0.7816500711237554,0.06513942043729908,188,28,8.842130661010742,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_2_3
+MUTAG,35,3,"[0, 2, 4]",4,2,0.7714082503556189,0.07881282346774372,188,28,9.772599697113037,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_2_4
+MUTAG,36,3,"[0, 2, 5]",4,2,0.7660028449502134,0.06535030846708775,188,28,9.648117303848267,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_2_5
+MUTAG,37,3,"[0, 2, 6]",4,2,0.7610241820768138,0.03503160840974327,188,28,10.192114114761353,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_2_6
+MUTAG,38,3,"[0, 3, 4]",4,2,0.7337126600284495,0.054309123429131606,188,28,9.962099075317383,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_3_4
+MUTAG,39,3,"[0, 3, 5]",4,2,0.7290184921763869,0.07956202232549474,188,28,10.080592393875122,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_3_5
+MUTAG,40,3,"[0, 3, 6]",4,2,0.7071123755334281,0.09645849743641098,188,28,10.099134683609009,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_3_6
+MUTAG,41,3,"[0, 4, 5]",4,2,0.7285917496443812,0.05194780933232177,188,28,10.257545948028564,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_4_5
+MUTAG,42,3,"[0, 4, 6]",4,2,0.7180654338549075,0.05934739349025666,188,28,10.244476556777954,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_4_6
+MUTAG,43,3,"[0, 5, 6]",4,2,0.7287339971550498,0.054072019175268195,188,28,10.33753514289856,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_5_6
+MUTAG,44,3,"[1, 2, 3]",4,2,0.8034139402560456,0.05679506865669153,188,28,10.563573360443115,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_2_3
+MUTAG,45,3,"[1, 2, 4]",4,2,0.8088193456614509,0.053274304034209165,188,28,10.670368432998657,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_2_4
+MUTAG,46,3,"[1, 2, 5]",4,2,0.8031294452347083,0.04934041043825907,188,28,10.157914400100708,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_2_5
+MUTAG,47,3,"[1, 2, 6]",4,2,0.7982930298719773,0.06357302091884323,188,28,10.38749384880066,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_2_6
+MUTAG,48,3,"[1, 3, 4]",4,2,0.7928876244665719,0.06294737639298167,188,28,10.20591688156128,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_3_4
+MUTAG,49,3,"[1, 3, 5]",4,2,0.7822190611664295,0.03337940210222191,188,28,10.30718445777893,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_3_5
+MUTAG,50,3,"[1, 3, 6]",4,2,0.7928876244665719,0.05342601382999182,188,28,10.53031587600708,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_3_6
+MUTAG,51,3,"[1, 4, 5]",4,2,0.8036984352773826,0.07933152724645533,188,28,10.26581883430481,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_4_5
+MUTAG,52,3,"[1, 4, 6]",4,2,0.8085348506401138,0.054097833584930075,188,28,10.186788320541382,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_4_6
+MUTAG,53,3,"[1, 5, 6]",4,2,0.8143669985775249,0.0780004208215511,188,28,10.518314123153687,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_5_6
+MUTAG,54,3,"[2, 3, 4]",4,2,0.7715504978662874,0.05889356167278866,188,28,10.305883407592773,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_2_3_4
+MUTAG,55,3,"[2, 3, 5]",4,2,0.8083926031294453,0.07483571101658196,188,28,10.221919059753418,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_2_3_5
+MUTAG,56,3,"[2, 3, 6]",4,2,0.7978662873399716,0.04310451656675657,188,28,10.322643756866455,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_2_3_6
+MUTAG,57,3,"[2, 4, 5]",4,2,0.7816500711237553,0.0645543590032033,188,28,10.377053499221802,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_2_4_5
+MUTAG,58,3,"[2, 4, 6]",4,2,0.7551920341394025,0.03979474216856249,188,28,10.233162641525269,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_2_4_6
+MUTAG,59,3,"[2, 5, 6]",4,2,0.8032716927453769,0.06219258982328553,188,28,10.06323790550232,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_2_5_6
+MUTAG,60,3,"[3, 4, 5]",4,2,0.8139402560455192,0.09697963332973514,188,28,10.273271799087524,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_3_4_5
+MUTAG,61,3,"[3, 4, 6]",4,2,0.7975817923186346,0.06240533016537271,188,28,10.527547597885132,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_3_4_6
+MUTAG,62,3,"[3, 5, 6]",4,2,0.8036984352773826,0.07933152724645533,188,28,10.277455806732178,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_3_5_6
+MUTAG,63,3,"[4, 5, 6]",4,2,0.819203413940256,0.07803724883001595,188,28,10.438064813613892,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_4_5_6
+MUTAG,64,4,"[0, 1, 2, 3]",4,2,0.7230440967283072,0.06545178800581906,188,28,10.093811511993408,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_2_3
+MUTAG,65,4,"[0, 1, 2, 4]",4,2,0.7337126600284496,0.0641733370763286,188,28,10.004029750823975,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_2_4
+MUTAG,66,4,"[0, 1, 2, 5]",4,2,0.7018492176386912,0.0848365393879684,188,28,9.299139976501465,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_2_5
+MUTAG,67,4,"[0, 1, 2, 6]",4,2,0.7231863442389758,0.05820235553086271,188,28,9.946001291275024,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_2_6
+MUTAG,68,4,"[0, 1, 3, 4]",4,2,0.7281650071123755,0.08914096627057132,188,28,10.148711681365967,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_3_4
+MUTAG,69,4,"[0, 1, 3, 5]",4,2,0.7445234708392604,0.06639683506677968,188,28,10.065550088882446,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_3_5
+MUTAG,70,4,"[0, 1, 3, 6]",4,2,0.7337126600284496,0.09662219097646915,188,28,10.25378680229187,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_3_6
+MUTAG,71,4,"[0, 1, 4, 5]",4,2,0.7389758179231863,0.06051791575016399,188,28,10.248348712921143,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_4_5
+MUTAG,72,4,"[0, 1, 4, 6]",4,2,0.6914651493598862,0.03615550061390105,188,28,9.74546217918396,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_4_6
+MUTAG,73,4,"[0, 1, 5, 6]",4,2,0.64950213371266,0.10143693823326155,188,28,9.891414165496826,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_5_6
+MUTAG,74,4,"[0, 2, 3, 4]",4,2,0.7445234708392604,0.06463016860407755,188,28,11.039448738098145,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_2_3_4
+MUTAG,75,4,"[0, 2, 3, 5]",4,2,0.7718349928876245,0.06203916075500163,188,28,10.399587631225586,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_2_3_5
+MUTAG,76,4,"[0, 2, 3, 6]",4,2,0.7288762446657183,0.05625057260120877,188,28,10.185998916625977,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_2_3_6
+MUTAG,77,4,"[0, 2, 4, 5]",4,2,0.744950213371266,0.05328417829668116,188,28,10.263534307479858,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_2_4_5
+MUTAG,78,4,"[0, 2, 4, 6]",4,2,0.7768136557610242,0.05363014130502726,188,28,10.177138090133667,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_2_4_6
+MUTAG,79,4,"[0, 2, 5, 6]",4,2,0.7448079658605975,0.034687398916378696,188,28,9.238582849502563,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_2_5_6
+MUTAG,80,4,"[0, 3, 4, 5]",4,2,0.7502133712660028,0.08211440079511874,188,28,10.428246021270752,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_3_4_5
+MUTAG,81,4,"[0, 3, 4, 6]",4,2,0.6805120910384068,0.05999979091130801,188,28,10.362895011901855,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_3_4_6
+MUTAG,82,4,"[0, 3, 5, 6]",4,2,0.7500711237553344,0.07884362617223838,188,28,10.206731796264648,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_3_5_6
+MUTAG,83,4,"[0, 4, 5, 6]",4,2,0.7028449502133712,0.05571201434318701,188,28,10.188144207000732,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_4_5_6
+MUTAG,84,4,"[1, 2, 3, 4]",4,2,0.7928876244665719,0.05342601382999182,188,28,11.253499031066895,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_2_3_4
+MUTAG,85,4,"[1, 2, 3, 5]",4,2,0.7928876244665719,0.06294737639298167,188,28,10.508490085601807,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_2_3_5
+MUTAG,86,4,"[1, 2, 3, 6]",4,2,0.8139402560455192,0.05809831361988648,188,28,9.59858751296997,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_2_3_6
+MUTAG,87,4,"[1, 2, 4, 5]",4,2,0.7926031294452347,0.04219167634902022,188,28,10.66446828842163,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_2_4_5
+MUTAG,88,4,"[1, 2, 4, 6]",4,2,0.7928876244665719,0.05342601382999182,188,28,10.487162113189697,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_2_4_6
+MUTAG,89,4,"[1, 2, 5, 6]",4,2,0.8031294452347083,0.04934041043825907,188,28,10.234713554382324,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_2_5_6
+MUTAG,90,4,"[1, 3, 4, 5]",4,2,0.7978662873399716,0.04310451656675657,188,28,10.698155641555786,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_3_4_5
+MUTAG,91,4,"[1, 3, 4, 6]",4,2,0.8034139402560456,0.054301671369019554,188,28,10.849124431610107,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_3_4_6
+MUTAG,92,4,"[1, 3, 5, 6]",4,2,0.7819345661450925,0.025764476064608164,188,28,9.573192119598389,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_3_5_6
+MUTAG,93,4,"[1, 4, 5, 6]",4,2,0.8088193456614509,0.06498609867945523,188,28,8.525077819824219,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_4_5_6
+MUTAG,94,4,"[2, 3, 4, 5]",4,2,0.7926031294452347,0.074384159896896,188,28,9.872090578079224,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_2_3_4_5
+MUTAG,95,4,"[2, 3, 4, 6]",4,2,0.797724039829303,0.04409810487458138,188,28,9.416228771209717,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_2_3_4_6
+MUTAG,96,4,"[2, 3, 5, 6]",4,2,0.8085348506401138,0.06623817614051648,188,28,9.613839864730835,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_2_3_5_6
+MUTAG,97,4,"[2, 4, 5, 6]",4,2,0.7712660028449502,0.05501982195645166,188,28,9.89415454864502,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_2_4_5_6
+MUTAG,98,4,"[3, 4, 5, 6]",4,2,0.8034139402560456,0.06790229285499014,188,28,9.941741466522217,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_3_4_5_6
+MUTAG,99,5,"[0, 1, 2, 3, 4]",4,2,0.733570412517781,0.08001672194617507,188,28,10.092002630233765,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_2_3_4
+MUTAG,100,5,"[0, 1, 2, 3, 5]",4,2,0.7439544807965859,0.07104262798422266,188,28,8.763561725616455,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_2_3_5
+MUTAG,101,5,"[0, 1, 2, 3, 6]",4,2,0.7176386913229018,0.06579158814025492,188,28,10.681926250457764,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_2_3_6
+MUTAG,102,5,"[0, 1, 2, 4, 5]",4,2,0.6965860597439544,0.060129824803616706,188,28,10.046351671218872,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_2_4_5
+MUTAG,103,5,"[0, 1, 2, 4, 6]",4,2,0.7337126600284496,0.07602806753435168,188,28,9.620643854141235,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_2_4_6
+MUTAG,104,5,"[0, 1, 2, 5, 6]",4,2,0.7334281650071123,0.08214642871152199,188,28,10.645568132400513,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_2_5_6
+MUTAG,105,5,"[0, 1, 3, 4, 5]",4,2,0.7130867709815079,0.04335539846725177,188,28,9.993469953536987,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_3_4_5
+MUTAG,106,5,"[0, 1, 3, 4, 6]",4,2,0.7389758179231863,0.09447526671823049,188,28,10.719481468200684,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_3_4_6
+MUTAG,107,5,"[0, 1, 3, 5, 6]",4,2,0.7182076813655762,0.08865615330234988,188,28,9.183624267578125,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_3_5_6
+MUTAG,108,5,"[0, 1, 4, 5, 6]",4,2,0.6547652916073968,0.14496521907874385,188,28,10.114458084106445,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_1_4_5_6
+MUTAG,109,5,"[0, 2, 3, 4, 5]",4,2,0.7557610241820768,0.07206714315206453,188,28,10.099138259887695,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_2_3_4_5
+MUTAG,110,5,"[0, 2, 3, 4, 6]",4,2,0.7231863442389759,0.06459885310849732,188,28,9.75377869606018,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_2_3_4_6
+MUTAG,111,5,"[0, 2, 3, 5, 6]",4,2,0.7667140825035562,0.06974916345220229,188,28,9.672571420669556,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_2_3_5_6
+MUTAG,112,5,"[0, 2, 4, 5, 6]",4,2,0.7184921763869132,0.046652846483365595,188,28,9.651506423950195,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_2_4_5_6
+MUTAG,113,5,"[0, 3, 4, 5, 6]",4,2,0.733854907539118,0.08041753893865176,188,28,7.0421366691589355,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_0_3_4_5_6
+MUTAG,114,5,"[1, 2, 3, 4, 5]",4,2,0.7981507823613088,0.06353927372608138,188,28,7.034008026123047,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_2_3_4_5
+MUTAG,115,5,"[1, 2, 3, 4, 6]",4,2,0.7928876244665719,0.05342601382999182,188,28,10.091764211654663,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_2_3_4_6
+MUTAG,116,5,"[1, 2, 3, 5, 6]",4,2,0.7820768136557611,0.0478459392959546,188,28,9.824859619140625,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_2_3_5_6
+MUTAG,117,5,"[1, 2, 4, 5, 6]",4,2,0.7926031294452347,0.04219167634902022,188,28,9.66815972328186,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_2_4_5_6
+MUTAG,118,5,"[1, 3, 4, 5, 6]",4,2,0.8031294452347083,0.04934041043825907,188,28,10.306772947311401,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_1_3_4_5_6
+MUTAG,119,5,"[2, 3, 4, 5, 6]",4,2,0.8086770981507824,0.0564778152064753,188,28,9.602988719940186,/data2/zhzklaus/wlcl-gnn/results/gin_gine_wl/mutag_soft_h42_exhaustive_masks_1to5_5fold_50ep_mask_2_3_4_5_6

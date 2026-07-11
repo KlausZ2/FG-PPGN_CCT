@@ -1,0 +1,2 @@
+dataset,h1,h2,label_count,mask_size_min,mask_size_max,total_runs,masked_runs,no_mask_soft_wlcl_acc,no_mask_soft_wlcl_std,median_masked_soft_wlcl_acc,mean_masked_soft_wlcl_acc,best_mask,best_mask_size,best_soft_wlcl_acc,best_soft_wlcl_std,best_minus_no_mask
+MUTAG,4,2,7,0,5,120,119,0.7978662873399716,0.06642121049462868,0.7718349928876245,0.7648804045088875,"[3, 5]",2,0.8248933143669985,0.06942115743057464,0.027027027027026973

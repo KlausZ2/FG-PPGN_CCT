@@ -301,6 +301,116 @@ def sample_soft_wl_pairs(
     return np.concatenate(left_parts).astype(np.int64), np.concatenate(right_parts).astype(np.int64)
 
 
+def initialize_soft_wl_embeddings(
+    embedding: nn.Embedding,
+    *,
+    init_mode: str,
+) -> dict:
+    num_colors, dim = embedding.weight.shape
+    metadata = {
+        "init_mode": init_mode,
+        "initial_distance": "random normal",
+    }
+    with torch.no_grad():
+        if init_mode == "normal":
+            nn.init.normal_(embedding.weight, mean=0.0, std=1.0 / math.sqrt(dim))
+        elif init_mode == "equal":
+            embedding.weight.fill_(1.0 / math.sqrt(dim))
+            metadata["initial_distance"] = "all color embeddings identical unit vectors; pairwise distance is exactly 0"
+        elif init_mode == "simplex":
+            if num_colors == 1:
+                embedding.weight.fill_(1.0 / math.sqrt(dim))
+                metadata["initial_distance"] = "single color"
+            elif num_colors > dim + 1:
+                raise ValueError(
+                    f"--soft-wl-init-mode simplex requires soft_wl_dim >= num_colors - 1; "
+                    f"got dim={dim}, num_colors={num_colors}"
+                )
+            else:
+                centered = torch.eye(num_colors, dtype=embedding.weight.dtype, device=embedding.weight.device)
+                centered = centered - (1.0 / float(num_colors))
+                eigvals, eigvecs = torch.linalg.eigh(centered)
+                basis = eigvecs[:, eigvals > 0.5]
+                coords = centered @ basis
+                coords = F.normalize(coords, dim=-1, eps=1.0e-12)
+                embedding.weight.zero_()
+                embedding.weight[:, : coords.size(1)] = coords
+                metadata["initial_distance"] = (
+                    "regular simplex unit vectors; all distinct-color distances are equal"
+                )
+        elif init_mode == "orthogonal":
+            if num_colors > dim:
+                raise ValueError(
+                    f"--soft-wl-init-mode orthogonal requires soft_wl_dim >= num_colors for trained embeddings; "
+                    f"got dim={dim}, num_colors={num_colors}. For --soft-wl-epochs 0, the code uses an "
+                    "implicit orthogonal basis and does not require this dimension."
+                )
+            embedding.weight.zero_()
+            embedding.weight[:, :num_colors] = torch.eye(
+                num_colors,
+                dtype=embedding.weight.dtype,
+                device=embedding.weight.device,
+            )
+            metadata["initial_distance"] = (
+                "orthonormal unit basis; distinct-color dot products are exactly 0"
+            )
+        else:
+            raise ValueError(f"unknown soft WL init mode: {init_mode}")
+    return metadata
+
+
+def soft_wl_dot_product_stats(
+    embedding: nn.Embedding,
+    *,
+    seed: int,
+    max_pairs: int = 1_000_000,
+) -> dict:
+    num_colors, dim = embedding.weight.shape
+    theoretical_std = 1.0 / math.sqrt(float(dim))
+    if num_colors < 2:
+        return {
+            "random_dot_mean": 0.0,
+            "random_dot_std": float(theoretical_std),
+            "random_dot_pairs": 0,
+            "random_dot_exact": False,
+            "random_dot_theoretical_std": float(theoretical_std),
+            "match_threshold_tau": float(theoretical_std),
+            "match_threshold_rule": "mean + 1 std of random unit color-vector dot products; theoretical fallback for <2 colors",
+        }
+
+    with torch.no_grad():
+        unit = F.normalize(embedding.weight.detach(), dim=-1, eps=1.0e-12)
+        total_ordered_pairs = int(num_colors) * int(num_colors - 1)
+        if total_ordered_pairs <= max_pairs:
+            dots = torch.matmul(unit, unit.t())
+            off_diag = ~torch.eye(num_colors, dtype=torch.bool, device=unit.device)
+            values = dots[off_diag]
+            exact = True
+        else:
+            generator = torch.Generator(device=unit.device)
+            generator.manual_seed(int(seed))
+            pair_count = int(max_pairs)
+            left = torch.randint(num_colors, (pair_count,), generator=generator, device=unit.device)
+            right = torch.randint(num_colors - 1, (pair_count,), generator=generator, device=unit.device)
+            right = right + (right >= left).long()
+            values = torch.sum(unit[left] * unit[right], dim=-1)
+            exact = False
+
+        mean = float(values.mean().detach().cpu()) if values.numel() else 0.0
+        std = float(values.std(unbiased=False).detach().cpu()) if values.numel() else float(theoretical_std)
+        tau = mean + std
+
+    return {
+        "random_dot_mean": mean,
+        "random_dot_std": std,
+        "random_dot_pairs": int(values.numel()),
+        "random_dot_exact": bool(exact),
+        "random_dot_theoretical_std": float(theoretical_std),
+        "match_threshold_tau": float(tau),
+        "match_threshold_rule": "mean + 1 std of random unit color-vector dot products",
+    }
+
+
 def train_soft_wl_color_embeddings(
     graph_ids: list[np.ndarray],
     graph_weights: list[np.ndarray],
@@ -316,6 +426,7 @@ def train_soft_wl_color_embeddings(
     weight_decay: float,
     seed: int,
     device: torch.device,
+    init_mode: str,
 ) -> tuple[torch.Tensor, dict]:
     num_colors = int(total_counts.shape[0])
     if num_colors == 0:
@@ -330,7 +441,8 @@ def train_soft_wl_color_embeddings(
         torch.cuda.manual_seed_all(seed)
 
     embedding = nn.Embedding(num_colors, dim, device=device)
-    nn.init.normal_(embedding.weight, mean=0.0, std=1.0 / math.sqrt(dim))
+    init_metadata = initialize_soft_wl_embeddings(embedding, init_mode=init_mode)
+    dot_metadata = soft_wl_dot_product_stats(embedding, seed=seed + 7919)
     rng = np.random.default_rng(seed)
 
     counts = np.maximum(total_counts.astype(np.float64), 1.0e-12)
@@ -395,6 +507,8 @@ def train_soft_wl_color_embeddings(
         "weight_decay": float(weight_decay),
         "seed": int(seed),
         "device": str(device),
+        **init_metadata,
+        **dot_metadata,
         "positive_pairs_sampled": int(total_positive_pairs),
         "final_loss": float(loss_value),
         "seconds": float(time.time() - start),
@@ -406,6 +520,7 @@ def soft_wl_kernel_from_features(
     features: list[dict[tuple[int, int], int]],
     *,
     dim: int,
+    alpha: float,
     epochs: int,
     samples_per_graph: int,
     negative_samples: int,
@@ -415,8 +530,41 @@ def soft_wl_kernel_from_features(
     weight_decay: float,
     seed: int,
     device: torch.device,
+    init_mode: str = "normal",
 ) -> tuple[np.ndarray, np.ndarray, dict]:
     graph_ids, graph_weights, total_counts, color_keys = index_wl_feature_counts(features)
+    if init_mode == "orthogonal" and int(epochs) == 0:
+        hard_raw_kernel, hard_norm_kernel = kernel_from_features(features)
+        metadata = {
+            "num_colors": int(total_counts.shape[0]),
+            "dim": int(total_counts.shape[0]),
+            "requested_dim": int(dim),
+            "effective_dim": int(total_counts.shape[0]),
+            "alpha": float(alpha),
+            "epochs": 0,
+            "samples_per_graph": int(samples_per_graph),
+            "negative_samples": int(max(0, negative_samples)),
+            "batch_size": int(max(1, batch_size)),
+            "lr": float(lr),
+            "temperature": float(temperature),
+            "weight_decay": float(weight_decay),
+            "seed": int(seed),
+            "device": str(device),
+            "init_mode": init_mode,
+            "initial_distance": "implicit orthonormal unit basis; distinct-color dot products are exactly 0",
+            "hard_equivalent": True,
+            "embedding_materialized": False,
+            "kernel": "hard normalized WL color-count cosine from an implicit orthogonal color basis",
+            "positive_pairs_sampled": 0,
+            "final_loss": 0.0,
+            "seconds": 0.0,
+            "graph_feature_nnz": int(sum(ids.size for ids in graph_ids)),
+        }
+        return (
+            hard_raw_kernel.astype(np.float32),
+            hard_norm_kernel.astype(np.float32),
+            metadata,
+        )
     emb, metadata = train_soft_wl_color_embeddings(
         graph_ids,
         graph_weights,
@@ -431,6 +579,7 @@ def soft_wl_kernel_from_features(
         weight_decay=weight_decay,
         seed=seed,
         device=device,
+        init_mode=init_mode,
     )
 
     rows: list[np.ndarray] = []
@@ -457,11 +606,18 @@ def soft_wl_kernel_from_features(
         graph_repr = torch.zeros((n, emb.size(1)), dtype=torch.float32, device=device)
 
     graph_repr = F.normalize(graph_repr, dim=-1, eps=1.0e-12)
-    cosine = torch.matmul(graph_repr, graph_repr.t()).clamp(-1.0, 1.0)
-    shifted = 0.5 * (cosine + 1.0)
-    shifted.fill_diagonal_(1.0)
-    raw_kernel = cosine.detach().cpu().numpy().astype(np.float32)
-    norm_kernel = shifted.detach().cpu().numpy().astype(np.float32)
+    dot = torch.matmul(graph_repr, graph_repr.t()).clamp(-1.0, 1.0)
+    tau = float(metadata.get("match_threshold_tau", 1.0 / math.sqrt(float(emb.size(1)))))
+    denom = max(1.0e-6, 1.0 - tau)
+    matched = float(alpha) * F.relu((dot - tau) / denom)
+    matched = matched.clamp(0.0, 1.0)
+    matched.fill_diagonal_(1.0)
+    raw_kernel = dot.detach().cpu().numpy().astype(np.float32)
+    norm_kernel = matched.detach().cpu().numpy().astype(np.float32)
+    metadata["alpha"] = float(alpha)
+    metadata["kernel"] = "thresholded graph color-embedding dot product"
+    metadata["kernel_formula"] = "K_ii=1; K_ij=alpha*max(0,(dot(s_i,s_j)-tau)/(1-tau)) for i!=j"
+    metadata["graph_embedding"] = "s_G = normalize(sum_c count_G(c) e_c)"
     metadata["graph_feature_nnz"] = int(sum(ids.size for ids in graph_ids))
     return raw_kernel, norm_kernel, metadata
 
@@ -1269,6 +1425,7 @@ def compute_wl_bundle(
     node_label_mask_name: str,
     wl_match_mode: str,
     soft_wl_dim: int,
+    soft_wl_alpha: float,
     soft_wl_epochs: int,
     soft_wl_samples_per_graph: int,
     soft_wl_negatives: int,
@@ -1278,6 +1435,7 @@ def compute_wl_bundle(
     soft_wl_weight_decay: float,
     soft_wl_seed: int,
     soft_wl_device: torch.device,
+    soft_wl_init_mode: str,
     soft_wl_save_hard_reference: bool,
     out_prefix: Path,
 ) -> dict:
@@ -1321,6 +1479,7 @@ def compute_wl_bundle(
             raw_kernel, norm_kernel, soft_info = soft_wl_kernel_from_features(
                 features,
                 dim=soft_wl_dim,
+                alpha=soft_wl_alpha,
                 epochs=soft_wl_epochs,
                 samples_per_graph=soft_wl_samples_per_graph,
                 negative_samples=soft_wl_negatives,
@@ -1330,6 +1489,7 @@ def compute_wl_bundle(
                 weight_decay=soft_wl_weight_decay,
                 seed=soft_wl_seed + int(order) * 1009,
                 device=soft_wl_device,
+                init_mode=soft_wl_init_mode,
             )
             soft_wl_metadata[str(order)] = soft_info
             kernel_name = f"Soft {order}-WL" if order != 3 or h3 != 0 else "Soft 3-WL(h=0)"
@@ -1394,6 +1554,7 @@ def compute_wl_bundle(
         "soft_wl": {
             "enabled": wl_match_mode == "soft",
             "dim": soft_wl_dim,
+            "alpha": soft_wl_alpha,
             "epochs": soft_wl_epochs,
             "samples_per_graph": soft_wl_samples_per_graph,
             "negative_samples": soft_wl_negatives,
@@ -1403,9 +1564,10 @@ def compute_wl_bundle(
             "weight_decay": soft_wl_weight_decay,
             "seed": soft_wl_seed,
             "device": str(soft_wl_device),
+            "init_mode": soft_wl_init_mode,
             "hard_reference_saved": bool(soft_wl_save_hard_reference),
             "orders": soft_wl_metadata,
-            "kernel": "shifted cosine of graph color embeddings: 0.5 * (cos(sum_c count_G(c) e_c, sum_c count_H(c) e_c) + 1)",
+            "kernel": "thresholded graph color-embedding dot product; orthogonal init with 0 epochs uses the hard normalized WL color-count cosine exactly",
             "training": "sampled same-graph color co-occurrence with negative sampling",
         },
         "h": {"1": h1, "2": h2, "3": h3},
@@ -1487,6 +1649,9 @@ class TrainRecord:
     train_seconds: float
     wl_npz: str
     node_label_mask: str = ""
+    node_label_mask_scope: str = ""
+    wl_node_label_mask: str = ""
+    gin_node_label_mask: str = ""
 
 
 @torch.no_grad()
@@ -1554,8 +1719,17 @@ def train_variant(
         pair_features_tensor = None
 
     if args.cv_folds > 1:
-        splits = stratified_kfold(labels, args.cv_folds, seed=args.seed, protocol=args.cv_protocol)
+        all_splits = stratified_kfold(labels, args.cv_folds, seed=args.seed, protocol=args.cv_protocol)
+        if args.cv_fold_index is not None:
+            if args.cv_fold_index < 0 or args.cv_fold_index >= len(all_splits):
+                raise ValueError(f"--cv-fold-index must be in [0, {len(all_splits) - 1}]")
+            fold_ids = [int(args.cv_fold_index)]
+            splits = [all_splits[int(args.cv_fold_index)]]
+        else:
+            fold_ids = list(range(len(all_splits)))
+            splits = all_splits
     else:
+        fold_ids = list(range(args.splits))
         splits = [
             stratified_split(
                 labels,
@@ -1566,7 +1740,8 @@ def train_variant(
             for split in range(args.splits)
         ]
 
-    for split, (train_idx, val_idx, test_idx) in enumerate(splits):
+    for split_pos, (train_idx, val_idx, test_idx) in enumerate(splits):
+        split = fold_ids[split_pos]
         seed_everything(args.seed + split)
         train_loader = DataLoader([data_list[i] for i in train_idx], batch_size=args.batch_size, shuffle=True)
         val_loader = DataLoader([data_list[i] for i in val_idx], batch_size=args.batch_size, shuffle=False)
@@ -1654,7 +1829,8 @@ def train_variant(
         print(
             f"{dataset_name}/{model_type}/"
             f"{'learned_wlcl' if use_contrastive and args.affinity_mode == 'learned' else 'wlcl' if use_contrastive else 'baseline'} "
-            f"fold {split + 1}/{len(splits)}: best_val={best_val:.4f}, test_at_best_val={best_test:.4f}",
+            f"fold {split + 1}/{args.cv_folds if args.cv_folds > 1 else len(splits)}: "
+            f"best_val={best_val:.4f}, test_at_best_val={best_test:.4f}",
             flush=True,
         )
 
@@ -1719,6 +1895,9 @@ def train_variant(
         train_seconds=elapsed,
         wl_npz=str(wl_bundle["npz"]) if wl_bundle else "",
         node_label_mask=args.node_label_mask_name,
+        node_label_mask_scope=args.node_label_mask_scope,
+        wl_node_label_mask=args.wl_node_label_mask_name,
+        gin_node_label_mask=args.gin_node_label_mask_name,
     )
 
 
@@ -2033,11 +2212,13 @@ def write_report(records: list[TrainRecord], process_log: list[str], args, out_d
             "",
             "The affinity head is trained only as a pair-similarity/gating module. It is not used at inference, and it does not replace the graph classifier head.",
             "",
-            "When `--wl-match-mode soft` is enabled, each WL color receives a learned embedding from sampled same-graph color co-occurrence. The active WL kernel is the shifted cosine between graph color-embedding sums:",
+            "When `--wl-match-mode soft` is enabled, each WL color receives an embedding initialized as a random 128-dimensional vector by default. After the color count is known, the code estimates the mean and standard deviation of random unit color-vector dot products and sets `tau = mean + 1 std`.",
             "",
             "```text",
-            "s_G = sum_c count_G(c) e_c",
-            "K_soft(G,H) = 0.5 * (cos(s_G, s_H) + 1)",
+            "s_G = normalize(sum_c count_G(c) e_c)",
+            "dot_GH = s_G^T s_H",
+            "K_soft(G,G) = 1",
+            "K_soft(G,H) = alpha * max(0, (dot_GH - tau) / (1 - tau))  for G != H",
             "```",
             "",
             "For class `c` and WL order `k`, informativeness is computed from the WL-label covariance matrix:",
@@ -2086,10 +2267,13 @@ def write_report(records: list[TrainRecord], process_log: list[str], args, out_d
             f"- Feature policy: {args.feature_policy}",
             f"- Pooling: {args.pooling}",
             f"- Node label mask: {args.node_label_mask_name}",
+            f"- Node label mask scope: {args.node_label_mask_scope}",
+            f"- WL node label mask: {args.wl_node_label_mask_name}",
+            f"- GIN node label mask: {args.gin_node_label_mask_name}",
             f"- WL orders: {', '.join(str(x) for x in args.wl_orders)}",
             f"- WL match mode: {args.wl_match_mode}",
             f"- WL h1/h2/h3: {args.h1}/{args.h2}/{args.h3}",
-            f"- Soft WL dim/epochs/samples/negatives: {args.soft_wl_dim}/{args.soft_wl_epochs}/{args.soft_wl_samples_per_graph}/{args.soft_wl_negatives}",
+            f"- Soft WL dim/alpha/epochs/samples/negatives/init: {args.soft_wl_dim}/{args.soft_wl_alpha}/{args.soft_wl_epochs}/{args.soft_wl_samples_per_graph}/{args.soft_wl_negatives}/{args.soft_wl_init_mode}",
             f"- Affinity mode: {args.affinity_mode}",
             f"- Affinity hidden/dropout/supervision: {args.affinity_hidden_dim}/{args.affinity_dropout}/{args.affinity_supervision_weight}",
             f"- Max graphs: {args.max_graphs}",
@@ -2269,9 +2453,11 @@ def parse_args():
     parser.add_argument("--feature-policy", choices=["auto", "gin-paper", "degree", "constant", "provided"], default="gin-paper")
     parser.add_argument("--node-label-mask", nargs="*", type=int, default=[])
     parser.add_argument("--node-label-mask-name", type=str, default="")
+    parser.add_argument("--node-label-mask-scope", choices=["both", "wl", "gin"], default="both")
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--splits", type=int, default=1)
     parser.add_argument("--cv-folds", type=int, default=0)
+    parser.add_argument("--cv-fold-index", type=int, default=None)
     parser.add_argument("--cv-protocol", choices=["nested", "paper"], default="nested")
     parser.add_argument("--epochs", type=int, default=20)
     parser.add_argument("--batch-size", type=int, default=32)
@@ -2294,7 +2480,8 @@ def parse_args():
     parser.add_argument("--max-3wl-work", type=int, default=0)
     parser.add_argument("--wl-score-floor", type=float, default=0.02)
     parser.add_argument("--wl-match-mode", choices=["hard", "soft"], default="hard")
-    parser.add_argument("--soft-wl-dim", type=int, default=64)
+    parser.add_argument("--soft-wl-dim", type=int, default=128)
+    parser.add_argument("--soft-wl-alpha", type=float, default=1.0)
     parser.add_argument("--soft-wl-epochs", type=int, default=5)
     parser.add_argument("--soft-wl-samples-per-graph", type=int, default=64)
     parser.add_argument("--soft-wl-negatives", type=int, default=5)
@@ -2304,6 +2491,7 @@ def parse_args():
     parser.add_argument("--soft-wl-weight-decay", type=float, default=1.0e-5)
     parser.add_argument("--soft-wl-seed", type=int, default=None)
     parser.add_argument("--soft-wl-device", choices=["auto", "cuda", "cpu"], default="auto")
+    parser.add_argument("--soft-wl-init-mode", choices=["normal", "equal", "simplex", "orthogonal"], default="normal")
     parser.add_argument("--soft-wl-save-hard-reference", action="store_true")
     parser.add_argument("--affinity-mode", choices=["fixed", "learned"], default="fixed")
     parser.add_argument("--affinity-hidden-dim", type=int, default=32)
@@ -2333,6 +2521,10 @@ def main() -> None:
         args.node_label_mask_name = "mask_" + "_".join(str(item) for item in sorted(node_label_mask))
     else:
         args.node_label_mask_name = "none"
+    wl_node_label_mask = node_label_mask if args.node_label_mask_scope in {"both", "wl"} else set()
+    gin_node_label_mask = node_label_mask if args.node_label_mask_scope in {"both", "gin"} else set()
+    args.wl_node_label_mask_name = args.node_label_mask_name if wl_node_label_mask else "none"
+    args.gin_node_label_mask_name = args.node_label_mask_name if gin_node_label_mask else "none"
     run_name = args.run_name or time.strftime("%Y%m%d_%H%M%S")
     out_dir = args.results_dir / run_name
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -2392,10 +2584,11 @@ def main() -> None:
                     max_3wl_work=args.max_3wl_work,
                     score_floor=args.wl_score_floor,
                     hard_quantile=args.hard_quantile,
-                    node_label_mask=node_label_mask,
-                    node_label_mask_name=args.node_label_mask_name,
+                    node_label_mask=wl_node_label_mask,
+                    node_label_mask_name=args.wl_node_label_mask_name,
                     wl_match_mode=args.wl_match_mode,
                     soft_wl_dim=args.soft_wl_dim,
+                    soft_wl_alpha=args.soft_wl_alpha,
                     soft_wl_epochs=args.soft_wl_epochs,
                     soft_wl_samples_per_graph=args.soft_wl_samples_per_graph,
                     soft_wl_negatives=args.soft_wl_negatives,
@@ -2405,6 +2598,7 @@ def main() -> None:
                     soft_wl_weight_decay=args.soft_wl_weight_decay,
                     soft_wl_seed=args.soft_wl_seed,
                     soft_wl_device=soft_wl_device,
+                    soft_wl_init_mode=args.soft_wl_init_mode,
                     soft_wl_save_hard_reference=args.soft_wl_save_hard_reference,
                     out_prefix=wl_prefix,
                 )
@@ -2420,7 +2614,7 @@ def main() -> None:
                     model_type=model_type,
                     degree_cap=args.degree_cap,
                     feature_policy=args.feature_policy,
-                    node_label_mask=node_label_mask,
+                    node_label_mask=gin_node_label_mask,
                 )
                 variants: Iterable[bool]
                 if args.mode == "baseline":

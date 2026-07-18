@@ -32,18 +32,24 @@ from train_gin_gine_wl_node_labels import (
     train_variant,
 )
 from run_recent_gnn_datasets import analyze_kernel, compress_one
+from run_recent_gnn_datasets import kernel_from_features
 
 
-DATASETS = ["MUTAG", "PTC_MR", "IMDB-BINARY"]
+DATASETS = ["MUTAG", "PTC_MR", "ENZYMES", "IMDB-BINARY", "BZR", "COX2", "DHFR"]
 
 
 def wl1_feature_series(graphs: list[dict], max_h: int) -> dict[int, list[dict[tuple[int, int], int]]]:
+    mapping = {}
     colors = []
     features = []
     for graph in graphs:
-        graph_colors = {v: 0 for v in graph_nodes(graph)}
+        labels = graph["labels"]
+        graph_colors = {v: compress_one(labels[v], mapping) for v in graph_nodes(graph)}
         colors.append(graph_colors)
-        features.append(Counter({(0, 0): len(graph_colors)}))
+        feature = Counter()
+        for color, count in Counter(graph_colors.values()).items():
+            feature[(0, color)] += count
+        features.append(feature)
 
     series: dict[int, list[dict[tuple[int, int], int]]] = {}
     for t in range(1, max_h + 1):
@@ -108,7 +114,7 @@ def wl2_feature_series(graphs: list[dict], max_h: int) -> dict[int, list[dict[tu
     return series
 
 
-def make_train_args(args: argparse.Namespace, node_label_mask_name: str) -> SimpleNamespace:
+def make_train_args(args: argparse.Namespace, node_label_mask_name: str, wl_mask_name: str, gin_mask_name: str) -> SimpleNamespace:
     return SimpleNamespace(
         affinity_dropout=args.affinity_dropout,
         affinity_hidden_dim=args.affinity_hidden_dim,
@@ -118,6 +124,7 @@ def make_train_args(args: argparse.Namespace, node_label_mask_name: str) -> Simp
         contrastive_tau=args.contrastive_tau,
         contrastive_weight=args.contrastive_weight,
         cv_folds=args.cv_folds,
+        cv_fold_index=None,
         cv_protocol=args.cv_protocol,
         dropout=args.dropout,
         epochs=args.epochs,
@@ -129,6 +136,9 @@ def make_train_args(args: argparse.Namespace, node_label_mask_name: str) -> Simp
         lr_decay_gamma=args.lr_decay_gamma,
         lr_decay_step=args.lr_decay_step,
         node_label_mask_name=node_label_mask_name,
+        node_label_mask_scope=args.node_label_mask_scope,
+        wl_node_label_mask_name=wl_mask_name,
+        gin_node_label_mask_name=gin_mask_name,
         num_layers=args.num_layers,
         pooling=args.pooling,
         projection_dim=args.projection_dim,
@@ -237,16 +247,19 @@ def write_csv(path: Path, rows: list[dict]) -> None:
 
 
 def write_report(out_dir: Path, args: argparse.Namespace, records: list[dict], summaries: list[dict]) -> Path:
-    report_path = out_dir / "SOFT_WL_H_SWEEP_REPORT.md"
+    report_path = out_dir / "WL_H_SWEEP_REPORT.md"
     lines = [
-        "# Soft WL h Sweep Report",
+        "# WL h Sweep Report",
         "",
         f"- Datasets: {', '.join(args.datasets)}",
         f"- h1 values: {args.min_h}..{args.max_h}",
         f"- h2 values: {args.min_h}..{args.max_h}",
         f"- Runs per dataset: {(args.max_h - args.min_h + 1) ** 2}",
         f"- Epochs/folds: {args.epochs}/{args.cv_folds}",
-        f"- Soft WL dim/epochs/samples/negatives: {args.soft_wl_dim}/{args.soft_wl_epochs}/{args.soft_wl_samples_per_graph}/{args.soft_wl_negatives}",
+        f"- WL match mode: {args.wl_match_mode}",
+        f"- Node label mask: {args.node_label_mask_name}",
+        f"- Node label mask scope: {args.node_label_mask_scope}",
+        f"- Soft WL dim/alpha/epochs/samples/negatives/init: {args.soft_wl_dim}/{args.soft_wl_alpha}/{args.soft_wl_epochs}/{args.soft_wl_samples_per_graph}/{args.soft_wl_negatives}/{args.soft_wl_init_mode}",
         "",
         "## Summary",
         "",
@@ -315,8 +328,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--weight-decay", type=float, default=0.0)
     parser.add_argument("--degree-cap", type=int, default=100)
     parser.add_argument("--feature-policy", choices=["auto", "gin-paper", "degree", "constant", "provided"], default="gin-paper")
+    parser.add_argument("--node-label-mask", nargs="*", type=int, default=[])
+    parser.add_argument("--node-label-mask-name", type=str, default="")
+    parser.add_argument("--node-label-mask-scope", choices=["both", "wl", "gin"], default="both")
     parser.add_argument("--seed", type=int, default=7)
-    parser.add_argument("--soft-wl-dim", type=int, default=64)
+    parser.add_argument("--wl-match-mode", choices=["soft", "hard"], default="soft")
+    parser.add_argument("--soft-wl-dim", type=int, default=128)
+    parser.add_argument("--soft-wl-alpha", type=float, default=1.0)
     parser.add_argument("--soft-wl-epochs", type=int, default=5)
     parser.add_argument("--soft-wl-samples-per-graph", type=int, default=64)
     parser.add_argument("--soft-wl-negatives", type=int, default=5)
@@ -325,6 +343,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--soft-wl-temperature", type=float, default=1.0)
     parser.add_argument("--soft-wl-weight-decay", type=float, default=1.0e-5)
     parser.add_argument("--soft-wl-device", choices=["auto", "cuda", "cpu"], default="auto")
+    parser.add_argument("--soft-wl-init-mode", choices=["normal", "equal", "simplex", "orthogonal"], default="normal")
     parser.add_argument("--contrastive-weight", type=float, default=0.1)
     parser.add_argument("--contrastive-tau", type=float, default=0.2)
     parser.add_argument("--wl-tau", type=float, default=0.2)
@@ -341,6 +360,17 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     args.datasets = list(args.datasets)
+    node_label_mask = set(int(item) for item in args.node_label_mask)
+    if args.node_label_mask_name:
+        args.node_label_mask_name = args.node_label_mask_name
+    elif node_label_mask:
+        args.node_label_mask_name = "mask_" + "_".join(str(item) for item in sorted(node_label_mask))
+    else:
+        args.node_label_mask_name = "none"
+    wl_node_label_mask = node_label_mask if args.node_label_mask_scope in {"both", "wl"} else set()
+    gin_node_label_mask = node_label_mask if args.node_label_mask_scope in {"both", "gin"} else set()
+    wl_node_label_mask_name = args.node_label_mask_name if wl_node_label_mask else "none"
+    gin_node_label_mask_name = args.node_label_mask_name if gin_node_label_mask else "none"
     run_name = args.run_name or time.strftime("soft_wl_h_sweep_%Y%m%d_%H%M%S")
     out_dir = args.results_dir / run_name
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -348,7 +378,7 @@ def main() -> None:
     seed_everything(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() and not args.no_cuda else "cpu")
     soft_device = resolve_soft_wl_device(args.soft_wl_device, args.no_cuda)
-    train_args = make_train_args(args, "none")
+    train_args = make_train_args(args, args.node_label_mask_name, wl_node_label_mask_name, gin_node_label_mask_name)
 
     all_records: list[dict] = []
     cache_records: list[dict] = []
@@ -357,7 +387,7 @@ def main() -> None:
         dataset = TUDataset(root=str(args.data_root), name=dataset_name)
         labels = np.asarray([int(dataset[i].y.item()) for i in range(len(dataset))], dtype=int)
         selected = np.arange(len(dataset), dtype=int)
-        graphs = [build_labeled_graph(dataset[int(i)], node_label_mask=None) for i in selected]
+        graphs = [build_labeled_graph(dataset[int(i)], node_label_mask=wl_node_label_mask) for i in selected]
         stats, stat_names, _ = structural_stats(graphs)
         data_list, in_dim, edge_dim = preprocess_data_list(
             dataset,
@@ -366,7 +396,7 @@ def main() -> None:
             model_type="gin",
             degree_cap=args.degree_cap,
             feature_policy=args.feature_policy,
-            node_label_mask=None,
+            node_label_mask=gin_node_label_mask,
         )
 
         print(f"{dataset_name}: computing WL feature series h={args.min_h}..{args.max_h}", flush=True)
@@ -380,22 +410,35 @@ def main() -> None:
         for h in range(args.min_h, args.max_h + 1):
             for order, series, target in [(1, wl1_series, kernels_1), (2, wl2_series, kernels_2)]:
                 start = time.time()
-                print(f"{dataset_name}: soft {order}-WL h={h}", flush=True)
-                _, norm_kernel, info = soft_wl_kernel_from_features(
-                    series[h],
-                    dim=args.soft_wl_dim,
-                    epochs=args.soft_wl_epochs,
-                    samples_per_graph=args.soft_wl_samples_per_graph,
-                    negative_samples=args.soft_wl_negatives,
-                    batch_size=args.soft_wl_batch_size,
-                    lr=args.soft_wl_lr,
-                    temperature=args.soft_wl_temperature,
-                    weight_decay=args.soft_wl_weight_decay,
-                    seed=args.seed + order * 1009 + h * 9173,
-                    device=soft_device,
-                )
+                print(f"{dataset_name}: {args.wl_match_mode} {order}-WL h={h}", flush=True)
+                if args.wl_match_mode == "soft":
+                    _, norm_kernel, info = soft_wl_kernel_from_features(
+                        series[h],
+                        dim=args.soft_wl_dim,
+                        alpha=args.soft_wl_alpha,
+                        epochs=args.soft_wl_epochs,
+                        samples_per_graph=args.soft_wl_samples_per_graph,
+                        negative_samples=args.soft_wl_negatives,
+                        batch_size=args.soft_wl_batch_size,
+                        lr=args.soft_wl_lr,
+                        temperature=args.soft_wl_temperature,
+                        weight_decay=args.soft_wl_weight_decay,
+                        seed=args.seed + order * 1009 + h * 9173,
+                        device=soft_device,
+                        init_mode=args.soft_wl_init_mode,
+                    )
+                else:
+                    _, norm_kernel = kernel_from_features(series[h])
+                    info = {
+                        "num_colors": len({key for feature in series[h] for key in feature}),
+                        "match_threshold_tau": math.nan,
+                        "random_dot_mean": math.nan,
+                        "random_dot_std": math.nan,
+                        "positive_pairs_sampled": 0,
+                    }
                 target[h] = norm_kernel
-                kernel_name = f"Soft {order}-WL h={h}"
+                kernel_prefix = "Soft" if args.wl_match_mode == "soft" else "Hard"
+                kernel_name = f"{kernel_prefix} {order}-WL h={h}"
                 analyses[kernel_name] = analyze_kernel(norm_kernel, labels, kernel_name)
                 info["total_seconds"] = float(time.time() - start)
                 soft_metadata[f"{order}-wl-h{h}"] = info
@@ -405,6 +448,9 @@ def main() -> None:
                         "order": order,
                         "h": h,
                         "num_colors": int(info["num_colors"]),
+                        "match_threshold_tau": float(info["match_threshold_tau"]),
+                        "random_dot_mean": float(info["random_dot_mean"]),
+                        "random_dot_std": float(info["random_dot_std"]),
                         "positive_pairs_sampled": int(info["positive_pairs_sampled"]),
                         "seconds": float(info["total_seconds"]),
                     }
@@ -422,17 +468,28 @@ def main() -> None:
                     "label_distribution": label_distribution(labels),
                     "h": {"1": h1, "2": h2},
                     "orders": [1, 2],
-                    "kernel_names": [f"Soft 1-WL h={h1}", f"Soft 2-WL h={h2}"],
-                    "wl_match_mode": "soft",
+                    "kernel_names": [
+                        f"{'Soft' if args.wl_match_mode == 'soft' else 'Hard'} 1-WL h={h1}",
+                        f"{'Soft' if args.wl_match_mode == 'soft' else 'Hard'} 2-WL h={h2}",
+                    ],
+                    "wl_match_mode": args.wl_match_mode,
+                    "node_label_mask": sorted(int(item) for item in node_label_mask),
+                    "node_label_mask_name": args.node_label_mask_name,
+                    "node_label_mask_scope": args.node_label_mask_scope,
+                    "wl_node_label_mask": sorted(int(item) for item in wl_node_label_mask),
+                    "gin_node_label_mask": sorted(int(item) for item in gin_node_label_mask),
                     "soft_wl": soft_metadata,
                     "analyses": {
-                        f"Soft 1-WL h={h1}": analyses[f"Soft 1-WL h={h1}"],
-                        f"Soft 2-WL h={h2}": analyses[f"Soft 2-WL h={h2}"],
+                        f"{'Soft' if args.wl_match_mode == 'soft' else 'Hard'} 1-WL h={h1}": analyses[f"{'Soft' if args.wl_match_mode == 'soft' else 'Hard'} 1-WL h={h1}"],
+                        f"{'Soft' if args.wl_match_mode == 'soft' else 'Hard'} 2-WL h={h2}": analyses[f"{'Soft' if args.wl_match_mode == 'soft' else 'Hard'} 2-WL h={h2}"],
                     },
                 }
                 wl_bundle = build_wl_bundle(
                     kernels=[kernels_1[h1], kernels_2[h2]],
-                    kernel_names=[f"Soft 1-WL h={h1}", f"Soft 2-WL h={h2}"],
+                    kernel_names=[
+                        f"{'Soft' if args.wl_match_mode == 'soft' else 'Hard'} 1-WL h={h1}",
+                        f"{'Soft' if args.wl_match_mode == 'soft' else 'Hard'} 2-WL h={h2}",
+                    ],
                     labels=labels,
                     stats=stats,
                     stat_names=stat_names,

@@ -232,7 +232,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--cv-folds", type=int, default=5)
     parser.add_argument("--batch-size", type=int, default=128)
-    parser.add_argument("--soft-wl-dim", type=int, default=64)
+    parser.add_argument("--soft-wl-dim", type=int, default=128)
     parser.add_argument("--soft-wl-epochs", type=int, default=5)
     parser.add_argument("--soft-wl-samples-per-graph", type=int, default=64)
     parser.add_argument("--soft-wl-negatives", type=int, default=5)

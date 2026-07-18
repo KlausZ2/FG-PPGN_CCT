@@ -1,0 +1,44 @@
+{
+  "MUTAG": {
+    "h1": 7,
+    "h2": 4,
+    "soft_no_mask_acc": 0.8079658605974395,
+    "soft_no_mask_std": 0.04813980262728951
+  },
+  "PTC_MR": {
+    "h1": 1,
+    "h2": 1,
+    "soft_no_mask_acc": 0.5872268907563025,
+    "soft_no_mask_std": 0.02036077401684605
+  },
+  "ENZYMES": {
+    "h1": 5,
+    "h2": 6,
+    "soft_no_mask_acc": 0.32666666666666666,
+    "soft_no_mask_std": 0.0334995854037363
+  },
+  "IMDB-BINARY": {
+    "h1": 5,
+    "h2": 2,
+    "soft_no_mask_acc": 0.751,
+    "soft_no_mask_std": 0.027459060435491987
+  },
+  "BZR": {
+    "h1": 6,
+    "h2": 5,
+    "soft_no_mask_acc": 0.8272417946401684,
+    "soft_no_mask_std": 0.027655363588763682
+  },
+  "COX2": {
+    "h1": 5,
+    "h2": 4,
+    "soft_no_mask_acc": 0.8009151223976207,
+    "soft_no_mask_std": 0.01924731604298009
+  },
+  "DHFR": {
+    "h1": 3,
+    "h2": 3,
+    "soft_no_mask_acc": 0.6930899268037644,
+    "soft_no_mask_std": 0.02733546819066514
+  }
+}

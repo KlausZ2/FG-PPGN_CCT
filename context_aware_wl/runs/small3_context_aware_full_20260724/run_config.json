@@ -1,0 +1,150 @@
+{
+  "args": {
+    "datasets": [
+      "MUTAG",
+      "PTC_MR",
+      "BZR"
+    ],
+    "variants": [
+      "ca_random_graph",
+      "ca_cooccur_graph",
+      "ca_tfidf_cooccur",
+      "ca_cooccur_blend"
+    ],
+    "data_root": "/data2/zhzklaus/wlcl-gnn/data/TUDataset",
+    "runs_dir": "/data2/zhzklaus/wlcl-gnn/context_aware_wl/runs",
+    "run_name": "small3_context_aware_full_20260724",
+    "seed": 20260712,
+    "epochs": 50,
+    "cv_folds": 5,
+    "cv_protocol": "nested",
+    "splits": 1,
+    "batch_size": 128,
+    "hidden_dim": 64,
+    "num_layers": 3,
+    "dropout": 0.5,
+    "pooling": "auto",
+    "sortpool_k": 30,
+    "projection_dim": 64,
+    "lr": 0.001,
+    "lr_decay_step": 50,
+    "lr_decay_gamma": 0.5,
+    "weight_decay": 0.0,
+    "degree_cap": 100,
+    "feature_policy": "gin-paper",
+    "node_label_mask_scope": "both",
+    "context_dim": 128,
+    "context_alpha": 1.0,
+    "soft_wl_epochs": 5,
+    "soft_wl_samples_per_graph": 64,
+    "soft_wl_negatives": 5,
+    "soft_wl_batch_size": 65536,
+    "soft_wl_lr": 0.01,
+    "soft_wl_temperature": 1.0,
+    "soft_wl_weight_decay": 1e-05,
+    "soft_wl_init_mode": "normal",
+    "soft_wl_device": "auto",
+    "contrastive_weight": 0.1,
+    "contrastive_tau": 0.2,
+    "wl_tau": 0.2,
+    "hard_quantile": 0.9,
+    "hard_logit_boost": 1.0,
+    "hard_margin": 0.0,
+    "hard_margin_weight": 1.0,
+    "affinity_hidden_dim": 32,
+    "affinity_dropout": 0.1,
+    "train_ratio": 0.8,
+    "val_ratio": 0.1,
+    "no_cuda": false
+  },
+  "device": "cuda",
+  "soft_device": "cuda",
+  "presets": {
+    "MUTAG": {
+      "model": "dgcnn",
+      "h1": 2,
+      "h2": 4,
+      "mask": [
+        0,
+        2,
+        3
+      ],
+      "note": "Current best small-run encoder setting uses DGCNN+soft WL."
+    },
+    "PTC_MR": {
+      "model": "gin",
+      "h1": 1,
+      "h2": 1,
+      "mask": [
+        1,
+        2,
+        4,
+        5,
+        6,
+        10,
+        11,
+        12,
+        14
+      ],
+      "note": "Current best GIN WLCL setting from BEST_OUR_MODEL_HYPERPARAMETERS.md."
+    },
+    "BZR": {
+      "model": "gin",
+      "h1": 6,
+      "h2": 5,
+      "mask": [
+        7,
+        10,
+        32,
+        50
+      ],
+      "note": "Current best GIN WLCL setting from BEST_OUR_MODEL_HYPERPARAMETERS.md."
+    }
+  },
+  "variants": {
+    "ca_random_graph": {
+      "name": "ca_random_graph",
+      "base_mode": "random",
+      "context_weight": 0.5,
+      "scalar_weight": 0.1,
+      "use_idf": false,
+      "count_power": 1.0,
+      "old_soft_blend": 0.0,
+      "scale": "cosine01",
+      "description": "Context-aware graph-color embeddings with random base color vectors."
+    },
+    "ca_cooccur_graph": {
+      "name": "ca_cooccur_graph",
+      "base_mode": "cooccur",
+      "context_weight": 0.5,
+      "scalar_weight": 0.1,
+      "use_idf": false,
+      "count_power": 1.0,
+      "old_soft_blend": 0.0,
+      "scale": "cosine01",
+      "description": "Context-aware graph-color embeddings using the old co-occurrence-trained base vectors."
+    },
+    "ca_tfidf_cooccur": {
+      "name": "ca_tfidf_cooccur",
+      "base_mode": "cooccur",
+      "context_weight": 0.65,
+      "scalar_weight": 0.15,
+      "use_idf": true,
+      "count_power": 0.75,
+      "old_soft_blend": 0.0,
+      "scale": "cosine01",
+      "description": "Co-occurrence base plus stronger graph context and TF-IDF-style color weighting."
+    },
+    "ca_cooccur_blend": {
+      "name": "ca_cooccur_blend",
+      "base_mode": "cooccur",
+      "context_weight": 0.55,
+      "scalar_weight": 0.1,
+      "use_idf": true,
+      "count_power": 0.75,
+      "old_soft_blend": 0.35,
+      "scale": "cosine01",
+      "description": "Context-aware kernel blended with the original co-occurrence soft matching kernel."
+    }
+  }
+}

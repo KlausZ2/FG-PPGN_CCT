@@ -1,0 +1,59 @@
+{
+  "data_root": "/data2/zhzklaus/wlcl-gnn/data/TUDataset",
+  "runs_dir": "/data2/zhzklaus/wlcl-gnn/context_aware_wl/runs",
+  "run_name": "mutag_graphcl_hunt_mask023_stage2",
+  "seed": 20260712,
+  "folds": 5,
+  "min_h": 1,
+  "max_h1": 8,
+  "max_h2": 5,
+  "hard_top_k": 12,
+  "variants": [
+    "ca_random_graph",
+    "ca_cooccur_graph",
+    "ca_tfidf_cooccur",
+    "ca_cooccur_blend"
+  ],
+  "weights": [
+    0.0,
+    0.25,
+    0.5,
+    0.75,
+    1.0
+  ],
+  "context_blends": [
+    0.0,
+    0.25,
+    0.5
+  ],
+  "gammas": [
+    0.5,
+    1.0,
+    2.0
+  ],
+  "C_values": [
+    0.1,
+    1.0,
+    10.0,
+    100.0
+  ],
+  "extra_masks": [],
+  "only_masks": [
+    "0,2,3"
+  ],
+  "include_singleton_masks": false,
+  "include_pair_masks": false,
+  "context_dim": 128,
+  "context_alpha": 1.0,
+  "soft_wl_epochs": 5,
+  "soft_wl_samples_per_graph": 64,
+  "soft_wl_negatives": 5,
+  "soft_wl_batch_size": 65536,
+  "soft_wl_lr": 0.01,
+  "soft_wl_temperature": 1.0,
+  "soft_wl_weight_decay": 1e-05,
+  "soft_wl_init_mode": "normal",
+  "soft_wl_device": "auto",
+  "no_cuda": false,
+  "stop_on_pass": true
+}

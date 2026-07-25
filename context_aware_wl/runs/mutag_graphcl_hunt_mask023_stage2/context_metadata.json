@@ -1,0 +1,78 @@
+{
+  "mask_0_2_3_h3_1_ca_random_graph": {
+    "1": {
+      "variant": "ca_random_graph",
+      "description": "Context-aware graph-color embeddings with random base color vectors.",
+      "num_colors": 622,
+      "dim": 128,
+      "alpha": 1.0,
+      "base_mode": "random",
+      "context_weight": 0.5,
+      "scalar_weight": 0.1,
+      "use_idf": false,
+      "count_power": 1.0,
+      "old_soft_blend": 0.0,
+      "scale": "cosine01",
+      "context_scale": {
+        "scale": "cosine01",
+        "threshold_tau": NaN
+      },
+      "base_metadata": {
+        "base_mode": "random",
+        "num_colors": 622,
+        "dim": 128,
+        "seed": 21165252,
+        "training": "none",
+        "random_dot_mean": -1.7338284123979975e-06,
+        "random_dot_std": 0.08859194070100784,
+        "random_dot_pairs": 386262,
+        "random_dot_exact": true,
+        "random_dot_theoretical_std": 0.08838834764831843,
+        "match_threshold_tau": 0.08859020687259545,
+        "match_threshold_rule": "mean + 1 std of random unit color-vector dot products"
+      },
+      "graph_embedding": "s_G = normalize(sum_c w_G(c) normalize(e_c + lambda ctx_{G,-c} + rho scalar(c,G)))",
+      "match_score": "K(G,H)=sum_c,d w_G(c)w_H(d) z_{c,G}^T z_{d,H} after graph-level normalization",
+      "graph_feature_nnz": 5700,
+      "color_round_max": 3.0,
+      "mean_idf": 0.8766983151435852
+    },
+    "2": {
+      "variant": "ca_random_graph",
+      "description": "Context-aware graph-color embeddings with random base color vectors.",
+      "num_colors": 4292,
+      "dim": 128,
+      "alpha": 1.0,
+      "base_mode": "random",
+      "context_weight": 0.5,
+      "scalar_weight": 0.1,
+      "use_idf": false,
+      "count_power": 1.0,
+      "old_soft_blend": 0.0,
+      "scale": "cosine01",
+      "context_scale": {
+        "scale": "cosine01",
+        "threshold_tau": NaN
+      },
+      "base_metadata": {
+        "base_mode": "random",
+        "num_colors": 4292,
+        "dim": 128,
+        "seed": 21166261,
+        "training": "none",
+        "random_dot_mean": 0.00014505012950394303,
+        "random_dot_std": 0.08832036703824997,
+        "random_dot_pairs": 1000000,
+        "random_dot_exact": false,
+        "random_dot_theoretical_std": 0.08838834764831843,
+        "match_threshold_tau": 0.08846541716775391,
+        "match_threshold_rule": "mean + 1 std of random unit color-vector dot products"
+      },
+      "graph_embedding": "s_G = normalize(sum_c w_G(c) normalize(e_c + lambda ctx_{G,-c} + rho scalar(c,G)))",
+      "match_score": "K(G,H)=sum_c,d w_G(c)w_H(d) z_{c,G}^T z_{d,H} after graph-level normalization",
+      "graph_feature_nnz": 13032,
+      "color_round_max": 1.0,
+      "mean_idf": 0.9236682653427124
+    }
+  }
+}

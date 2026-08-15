@@ -59,3 +59,17 @@ Full default run:
 ```
 
 Outputs are written under `context_aware_wl/runs/<run-name>/`.
+
+## Reporting Standard
+
+Every performance report for this directory should include a baseline
+comparison table. At minimum compare against:
+
+- direct-sum graph embedding or the closest ablation;
+- context-aware WL-SVM;
+- best context-aware GNN / negative-augmentation result available locally;
+- best non-context baseline recorded in the repo;
+- previous WLCL best;
+- best same-protocol classic GNN baseline.
+
+Keep both a Markdown comparison and a machine-readable CSV when possible.

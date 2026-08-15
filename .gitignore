@@ -9,6 +9,7 @@ venv/
 checkpoints/ 
 runs/ 
 wandb/ 
+external/
 *.pt 
 *.pth 
 *.npz 

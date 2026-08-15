@@ -156,11 +156,13 @@ def sweep_run_name(args: argparse.Namespace, dataset_name: str, mask: tuple[int,
 
 
 def hard_fixed_run_name(args: argparse.Namespace, dataset_name: str, mask: tuple[int, ...], h1: int, h2: int) -> str:
-    return f"{args.run_name}_{safe_name(dataset_name)}_hard_softbest_h1_{h1}_h2_{h2}_{mask_name(mask)}"
+    suffix = f"_h3_{int(args.h3)}" if 3 in getattr(args, "wl_orders", []) else ""
+    return f"{args.run_name}_{safe_name(dataset_name)}_hard_softbest_h1_{h1}_h2_{h2}{suffix}_{mask_name(mask)}"
 
 
 def soft_fixed_run_name(args: argparse.Namespace, dataset_name: str, mask: tuple[int, ...], h1: int, h2: int) -> str:
-    return f"{args.run_name}_{safe_name(dataset_name)}_soft_nomaskbest_h1_{h1}_h2_{h2}_{mask_name(mask)}"
+    suffix = f"_h3_{int(args.h3)}" if 3 in getattr(args, "wl_orders", []) else ""
+    return f"{args.run_name}_{safe_name(dataset_name)}_soft_nomaskbest_h1_{h1}_h2_{h2}{suffix}_{mask_name(mask)}"
 
 
 def build_baseline_command(args: argparse.Namespace, dataset_name: str, mask: tuple[int, ...]) -> tuple[str, list[str]]:
@@ -179,6 +181,7 @@ def build_hard_fixed_command(
     mask: tuple[int, ...],
     h1: int,
     h2: int,
+    h3: int | None = None,
 ) -> tuple[str, list[str]]:
     run_name = hard_fixed_run_name(args, dataset_name, mask, h1, h2)
     cmd = command_common(args, dataset_name, run_name)
@@ -189,8 +192,7 @@ def build_hard_fixed_command(
             "--node-label-mask-scope",
             "both",
             "--wl-orders",
-            "1",
-            "2",
+            *[str(int(order)) for order in args.wl_orders],
             "--h1",
             str(h1),
             "--h2",
@@ -201,6 +203,12 @@ def build_hard_fixed_command(
             "0.1",
         ]
     )
+    if 3 in args.wl_orders:
+        cmd.extend(["--h3", str(int(h3 if h3 is not None else args.h3))])
+        cmd.extend(["--max-3wl-nodes", str(args.max_3wl_nodes)])
+        cmd.extend(["--max-3wl-work", str(args.max_3wl_work)])
+        if args.partial_3wl_node_threshold > 0:
+            cmd.extend(["--partial-3wl-node-threshold", str(args.partial_3wl_node_threshold)])
     append_mask_args(cmd, mask, mask_name(mask))
     if args.no_cuda:
         cmd.append("--no-cuda")
@@ -213,6 +221,7 @@ def build_soft_fixed_command(
     mask: tuple[int, ...],
     h1: int,
     h2: int,
+    h3: int | None = None,
 ) -> tuple[str, list[str]]:
     run_name = soft_fixed_run_name(args, dataset_name, mask, h1, h2)
     cmd = command_common(args, dataset_name, run_name)
@@ -223,8 +232,7 @@ def build_soft_fixed_command(
             "--node-label-mask-scope",
             "both",
             "--wl-orders",
-            "1",
-            "2",
+            *[str(int(order)) for order in args.wl_orders],
             "--h1",
             str(h1),
             "--h2",
@@ -257,6 +265,12 @@ def build_soft_fixed_command(
             "cpu" if args.no_cuda else "cuda",
         ]
     )
+    if 3 in args.wl_orders:
+        cmd.extend(["--h3", str(int(h3 if h3 is not None else args.h3))])
+        cmd.extend(["--max-3wl-nodes", str(args.max_3wl_nodes)])
+        cmd.extend(["--max-3wl-work", str(args.max_3wl_work)])
+        if args.partial_3wl_node_threshold > 0:
+            cmd.extend(["--partial-3wl-node-threshold", str(args.partial_3wl_node_threshold)])
     append_mask_args(cmd, mask, mask_name(mask))
     if args.no_cuda:
         cmd.append("--no-cuda")
@@ -313,6 +327,8 @@ def build_sweep_command(
         str(args.weight_decay),
         "--seed",
         str(args.seed),
+        "--wl-orders",
+        *[str(int(order)) for order in args.wl_orders],
         "--wl-match-mode",
         match_mode,
         "--soft-wl-dim",
@@ -344,6 +360,12 @@ def build_sweep_command(
         cmd.extend(["--no-cuda", "--soft-wl-device", "cpu"])
     else:
         cmd.extend(["--soft-wl-device", "cuda" if match_mode == "soft" else "auto"])
+    if 3 in args.wl_orders:
+        cmd.extend(["--h3", str(args.h3)])
+        cmd.extend(["--max-3wl-nodes", str(args.max_3wl_nodes)])
+        cmd.extend(["--max-3wl-work", str(args.max_3wl_work)])
+        if args.partial_3wl_node_threshold > 0:
+            cmd.extend(["--partial-3wl-node-threshold", str(args.partial_3wl_node_threshold)])
     if mask:
         cmd.extend(["--node-label-mask", *[str(int(item)) for item in mask]])
     return run_name, cmd
@@ -441,6 +463,7 @@ def summarize_mode(rows: list[dict], prefix: str) -> dict:
             f"{prefix}_best_mask": "",
             f"{prefix}_best_h1": "",
             f"{prefix}_best_h2": "",
+            f"{prefix}_best_h3": "",
             f"{prefix}_best_acc": float("nan"),
             f"{prefix}_best_std": float("nan"),
         }
@@ -451,6 +474,7 @@ def summarize_mode(rows: list[dict], prefix: str) -> dict:
         f"{prefix}_best_mask": best["mask_labels"],
         f"{prefix}_best_h1": best.get(f"{prefix}_h1", ""),
         f"{prefix}_best_h2": best.get(f"{prefix}_h2", ""),
+        f"{prefix}_best_h3": best.get(f"{prefix}_h3", ""),
         f"{prefix}_best_acc": float(best[f"{prefix}_acc"]),
         f"{prefix}_best_std": float(best[f"{prefix}_std"]),
     }
@@ -468,6 +492,7 @@ def no_mask_soft_configs(args: argparse.Namespace) -> tuple[dict[str, dict], lis
             "mask": tuple(),
             "h1": int(soft["best_h1"]),
             "h2": int(soft["best_h2"]),
+            "h3": int(soft.get("best_h3") or args.h3) if 3 in args.wl_orders else "",
             "acc": float_or_nan(soft.get("best_test_acc_mean")),
             "std": float_or_nan(soft.get("best_test_acc_std")),
             "run_dir": str(args.results_dir / sweep_run_name(args, dataset_name, tuple(), "soft")),
@@ -496,6 +521,7 @@ def load_soft_result(
         "mask": mask,
         "h1": h1,
         "h2": h2,
+        "h3": int(config.get("h3") or args.h3) if 3 in args.wl_orders else "",
         "acc": float_or_nan(soft.get("test_acc_mean")),
         "std": float_or_nan(soft.get("test_acc_std")),
         "run_dir": str(args.results_dir / soft_fixed_run_name(args, dataset_name, mask, h1, h2)),
@@ -542,6 +568,7 @@ def soft_best_configs(
                 "mask": mask,
                 "h1": int(h1),
                 "h2": int(h2),
+                "h3": int(no_mask_configs[dataset_name].get("h3") or args.h3) if 3 in args.wl_orders else "",
                 "acc": float(acc),
                 "std": float(std),
             }
@@ -566,10 +593,12 @@ def aggregate(args: argparse.Namespace, mask_plan: dict[str, list[tuple[str, tup
             hard = None
             hard_h1 = ""
             hard_h2 = ""
+            hard_h3 = ""
             if soft is not None:
                 if compare_this_mask:
                     hard_h1 = int(soft["h1"])
                     hard_h2 = int(soft["h2"])
+                    hard_h3 = int(soft.get("h3") or args.h3) if 3 in args.wl_orders else ""
                     hard = load_hard_fixed(args, dataset_name, mask, hard_h1, hard_h2)
             row = {
                 "dataset": dataset_name,
@@ -580,10 +609,12 @@ def aggregate(args: argparse.Namespace, mask_plan: dict[str, list[tuple[str, tup
                 "gin_std": float_or_nan(baseline.get("test_acc_std") if baseline else None),
                 "soft_h1": int(soft["h1"]) if soft else "",
                 "soft_h2": int(soft["h2"]) if soft else "",
+                "soft_h3": int(soft.get("h3") or args.h3) if soft and 3 in args.wl_orders else "",
                 "soft_acc": float_or_nan(soft.get("acc") if soft else None),
                 "soft_std": float_or_nan(soft.get("std") if soft else None),
                 "hard_h1": hard_h1,
                 "hard_h2": hard_h2,
+                "hard_h3": hard_h3,
                 "hard_acc": float_or_nan(hard.get("test_acc_mean") if hard else None),
                 "hard_std": float_or_nan(hard.get("test_acc_std") if hard else None),
                 "gin_run_dir": str(args.results_dir / baseline_run_name(args, dataset_name, mask)) if compare_this_mask else "",
@@ -647,11 +678,13 @@ def aggregate(args: argparse.Namespace, mask_plan: dict[str, list[tuple[str, tup
                 **gin_summary,
                 "soft_no_mask_h1": no_mask["soft_h1"],
                 "soft_no_mask_h2": no_mask["soft_h2"],
+                "soft_no_mask_h3": no_mask["soft_h3"],
                 "soft_no_mask_acc": no_mask["soft_acc"],
                 "soft_no_mask_std": no_mask["soft_std"],
                 **soft_summary,
                 "hard_no_mask_h1": no_mask["hard_h1"],
                 "hard_no_mask_h2": no_mask["hard_h2"],
+                "hard_no_mask_h3": no_mask["hard_h3"],
                 "hard_no_mask_acc": no_mask["hard_acc"],
                 "hard_no_mask_std": no_mask["hard_std"],
                 **hard_summary,
@@ -662,13 +695,28 @@ def aggregate(args: argparse.Namespace, mask_plan: dict[str, list[tuple[str, tup
 
 def write_markdown(path: Path, args: argparse.Namespace, summary_rows: list[dict]) -> None:
     comparison_mask_policy = getattr(args, "comparison_mask_policy", "soft-best")
+
+    def h_display(row: dict, prefix: str) -> str:
+        h1 = row.get(f"{prefix}_h1", "")
+        h2 = row.get(f"{prefix}_h2", "")
+        h3 = row.get(f"{prefix}_h3", "")
+        if 3 in args.wl_orders:
+            return f"{h1},{h2},{h3}"
+        return f"{h1},{h2}"
+
     lines = [
         "# Thresholded Soft-WL Full Comparison",
         "",
         f"- Datasets: {', '.join(args.datasets)}",
+        f"- WL orders: {', '.join(str(order) for order in args.wl_orders)}",
         f"- Soft WL: dim={args.soft_wl_dim}, init={args.soft_wl_init_mode}, alpha={args.soft_wl_alpha}",
         f"- h search: no-mask only, 1-WL h={args.min_h}..{args.max_h} x 2-WL h={args.min_h}..{args.max_h}; mask runs reuse the dataset's no-mask best h.",
     ]
+    if 3 in args.wl_orders:
+        lines.append(
+            f"- 3-WL: fixed h3={args.h3}; "
+            f"partial node threshold={'<' + str(args.partial_3wl_node_threshold) if args.partial_3wl_node_threshold > 0 else 'disabled'}."
+        )
     if comparison_mask_policy == "all":
         lines.extend(
             [
@@ -684,12 +732,12 @@ def write_markdown(path: Path, args: argparse.Namespace, summary_rows: list[dict
                 f"{float(row['gin_baseline_acc']):.4f} | "
                 f"{float(row['gin_median_acc']):.4f} | "
                 f"{float(row['gin_best_acc']):.4f} | "
-                f"{float(row['soft_no_mask_acc']):.4f} (h={row['soft_no_mask_h1']},{row['soft_no_mask_h2']}) | "
+                f"{float(row['soft_no_mask_acc']):.4f} (h={h_display(row, 'soft_no_mask')}) | "
                 f"{float(row['soft_median_acc']):.4f} | "
-                f"{float(row['soft_best_acc']):.4f} (h={row['soft_best_h1']},{row['soft_best_h2']}) | "
-                f"{float(row['hard_no_mask_acc']):.4f} (h={row['hard_no_mask_h1']},{row['hard_no_mask_h2']}) | "
+                f"{float(row['soft_best_acc']):.4f} (h={h_display(row, 'soft_best')}) | "
+                f"{float(row['hard_no_mask_acc']):.4f} (h={h_display(row, 'hard_no_mask')}) | "
                 f"{float(row['hard_median_acc']):.4f} | "
-                f"{float(row['hard_best_acc']):.4f} (h={row['hard_best_h1']},{row['hard_best_h2']}) |"
+                f"{float(row['hard_best_acc']):.4f} (h={h_display(row, 'hard_best')}) |"
             )
     else:
         lines.extend(
@@ -705,11 +753,11 @@ def write_markdown(path: Path, args: argparse.Namespace, summary_rows: list[dict
                 f"| {row['dataset']} | "
                 f"{float(row['gin_baseline_acc']):.4f} | "
                 f"{float(row['gin_best_acc']):.4f} | "
-                f"{float(row['soft_no_mask_acc']):.4f} (h={row['soft_no_mask_h1']},{row['soft_no_mask_h2']}) | "
+                f"{float(row['soft_no_mask_acc']):.4f} (h={h_display(row, 'soft_no_mask')}) | "
                 f"{float(row['soft_median_acc']):.4f} | "
-                f"{float(row['soft_best_acc']):.4f} (h={row['soft_best_h1']},{row['soft_best_h2']}) | "
-                f"{float(row['hard_no_mask_acc']):.4f} (h={row['hard_no_mask_h1']},{row['hard_no_mask_h2']}) | "
-                f"{float(row['hard_best_acc']):.4f} (h={row['hard_best_h1']},{row['hard_best_h2']}) |"
+                f"{float(row['soft_best_acc']):.4f} (h={h_display(row, 'soft_best')}) | "
+                f"{float(row['hard_no_mask_acc']):.4f} (h={h_display(row, 'hard_no_mask')}) | "
+                f"{float(row['hard_best_acc']):.4f} (h={h_display(row, 'hard_best')}) |"
             )
     path.write_text("\n".join(lines), encoding="utf-8")
 
@@ -773,6 +821,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--random-masks", type=int, default=50)
     parser.add_argument("--min-h", type=int, default=1)
     parser.add_argument("--max-h", type=int, default=7)
+    parser.add_argument("--wl-orders", nargs="*", type=int, default=[1, 2])
+    parser.add_argument("--h3", type=int, default=1)
+    parser.add_argument("--max-3wl-nodes", type=int, default=49)
+    parser.add_argument("--max-3wl-work", type=int, default=0)
+    parser.add_argument("--partial-3wl-node-threshold", type=int, default=0)
     parser.add_argument("--seed", type=int, default=20260712)
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--cv-folds", type=int, default=5)
@@ -818,6 +871,12 @@ def main() -> None:
     args.train_script = args.repo_root / "scripts" / "train_gin_gine_wl_node_labels.py"
     args.h_sweep_script = args.repo_root / "scripts" / "run_soft_wl_h_sweep.py"
     args.datasets = list(args.datasets)
+    args.wl_orders = sorted(dict.fromkeys(int(order) for order in args.wl_orders))
+    unsupported = [order for order in args.wl_orders if order not in {1, 2, 3}]
+    if unsupported:
+        raise ValueError(f"unsupported WL orders: {unsupported}")
+    if 1 not in args.wl_orders or 2 not in args.wl_orders:
+        raise ValueError("--wl-orders must include 1 and 2 for this threshold setup")
     args.label_counts = {dataset: label_count(args.data_root, dataset) for dataset in args.datasets}
     parent = args.results_dir / args.run_name
     parent.mkdir(parents=True, exist_ok=True)
@@ -857,6 +916,7 @@ def main() -> None:
         f"soft_no_mask_h_search_tasks={len(soft_h_search_tasks)}; "
         f"soft_fixed_mask_tasks_planned={fixed_mask_tasks_planned}; "
         f"comparison_mask_policy={args.comparison_mask_policy}; "
+        f"wl_orders={args.wl_orders}; h3={args.h3}; partial_3wl_node_threshold={args.partial_3wl_node_threshold}; "
         f"jobs={args.jobs}; cuda_devices={cuda_devices or ['default/cpu']}; "
         f"threads/job={args.threads_per_worker}",
         flush=True,
@@ -885,6 +945,7 @@ def main() -> None:
                 dataset: {
                     "h1": int(config["h1"]),
                     "h2": int(config["h2"]),
+                    "h3": int(config["h3"]) if config.get("h3") != "" else "",
                     "soft_no_mask_acc": float(config["acc"]),
                     "soft_no_mask_std": float(config["std"]),
                 }
@@ -900,10 +961,11 @@ def main() -> None:
         config = no_mask_configs[dataset]
         h1 = int(config["h1"])
         h2 = int(config["h2"])
+        h3 = int(config.get("h3") or args.h3) if 3 in args.wl_orders else None
         for _, mask in mask_plan[dataset]:
             if not mask:
                 continue
-            run_name, cmd = build_soft_fixed_command(args, dataset, mask, h1, h2)
+            run_name, cmd = build_soft_fixed_command(args, dataset, mask, h1, h2, h3)
             soft_mask_tasks.append(("soft-fixed", run_name, dataset, mask, cmd))
 
     run_tasks(
@@ -936,9 +998,10 @@ def main() -> None:
                 raise RuntimeError(f"missing soft config for {dataset}/{mask_name(mask)}")
             h1 = int(config["h1"])
             h2 = int(config["h2"])
+            h3 = int(config.get("h3") or args.h3) if 3 in args.wl_orders else None
             run_name, cmd = build_baseline_command(args, dataset, mask)
             comparison_tasks.append(("gin", run_name, dataset, mask, cmd))
-            run_name, cmd = build_hard_fixed_command(args, dataset, mask, h1, h2)
+            run_name, cmd = build_hard_fixed_command(args, dataset, mask, h1, h2, h3)
             comparison_tasks.append(("hard", run_name, dataset, mask, cmd))
 
     (parent / "soft_best_masks.json").write_text(
@@ -948,6 +1011,7 @@ def main() -> None:
                     "mask": list(config["mask"]),
                     "h1": int(config["h1"]),
                     "h2": int(config["h2"]),
+                    "h3": int(config["h3"]) if config.get("h3") != "" else "",
                     "soft_acc": float(config["acc"]),
                     "soft_std": float(config["std"]),
                 }

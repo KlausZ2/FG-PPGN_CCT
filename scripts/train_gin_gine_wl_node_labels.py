@@ -28,12 +28,21 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch_geometric.datasets import TUDataset
 from torch_geometric.loader import DataLoader
-from torch_geometric.nn import GINEConv, GINConv, global_add_pool, global_mean_pool
-
-from run_recent_gnn_datasets import (
-    analyze_kernel,
-    kernel_from_features,
+from torch_geometric.nn import (
+    GATConv,
+    GCNConv,
+    GINEConv,
+    GINConv,
+    GraphConv,
+    PNAConv,
+    SAGEConv,
+    global_add_pool,
+    global_mean_pool,
+    global_sort_pool,
 )
+from torch_geometric.utils import degree
+
+from run_recent_gnn_datasets import kernel_from_features
 
 
 DATASETS = [
@@ -449,6 +458,13 @@ def train_soft_wl_color_embeddings(
     neg_probs = np.power(counts, 0.75)
     neg_probs = neg_probs / np.sum(neg_probs)
     neg_probs_t = torch.tensor(neg_probs, dtype=torch.float32, device=device)
+    multinomial_category_limit = 2**24
+    neg_cdf_t = None
+    negative_sampler = "torch.multinomial"
+    if num_colors > multinomial_category_limit:
+        neg_cdf_t = torch.cumsum(neg_probs_t.to(torch.float64), dim=0)
+        neg_cdf_t[-1] = 1.0
+        negative_sampler = "cdf_searchsorted"
 
     optimizer = torch.optim.AdamW(embedding.parameters(), lr=lr, weight_decay=weight_decay)
     temp = max(float(temperature), 1.0e-6)
@@ -479,12 +495,18 @@ def train_soft_wl_color_embeddings(
                 pos_logits = torch.sum(src_emb * dst_emb, dim=-1) / temp
                 loss = -F.logsigmoid(pos_logits).mean()
                 if negative_samples > 0:
-                    neg = torch.multinomial(
-                        neg_probs_t,
-                        num_samples=int(src.numel()) * negative_samples,
-                        replacement=True,
-                        generator=generator,
-                    ).view(-1, negative_samples)
+                    num_neg = int(src.numel()) * negative_samples
+                    if neg_cdf_t is None:
+                        neg = torch.multinomial(
+                            neg_probs_t,
+                            num_samples=num_neg,
+                            replacement=True,
+                            generator=generator,
+                        )
+                    else:
+                        draws = torch.rand(num_neg, dtype=neg_cdf_t.dtype, device=device, generator=generator)
+                        neg = torch.searchsorted(neg_cdf_t, draws, right=False).clamp_(max=num_colors - 1)
+                    neg = neg.view(-1, negative_samples)
                     neg_emb = embedding(neg)
                     neg_logits = torch.sum(src_emb.unsqueeze(1) * neg_emb, dim=-1) / temp
                     loss = loss - F.logsigmoid(-neg_logits).mean()
@@ -501,6 +523,7 @@ def train_soft_wl_color_embeddings(
         "epochs": int(epochs),
         "samples_per_graph": int(samples_per_graph),
         "negative_samples": int(negative_samples),
+        "negative_sampler": negative_sampler,
         "batch_size": int(batch_size),
         "lr": float(lr),
         "temperature": float(temperature),
@@ -768,14 +791,56 @@ def format_float(value: float, digits: int = 4) -> str:
     return f"{float(value):.{digits}f}"
 
 
-def covariance_matrix(K: np.ndarray, labels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def analyze_kernel(K: np.ndarray, labels: np.ndarray, kernel_name: str, pair_mask: np.ndarray | None = None) -> dict:
+    same = []
+    diff = []
+    n = len(labels)
+    for i in range(n):
+        for j in range(i + 1, n):
+            if pair_mask is not None and not bool(pair_mask[i, j]):
+                continue
+            if labels[i] == labels[j]:
+                same.append(K[i, j])
+            else:
+                diff.append(K[i, j])
+    same = np.asarray(same, dtype=float)
+    diff = np.asarray(diff, dtype=float)
+    mean_same = float(np.mean(same)) if len(same) else math.nan
+    mean_diff = float(np.mean(diff)) if len(diff) else math.nan
+    p_value = math.nan
+    if len(same) and len(diff):
+        from scipy import stats
+
+        _, p_value = stats.ttest_ind(same, diff, equal_var=False)
+        p_value = float(p_value)
+    return {
+        "kernel": kernel_name,
+        "same_count": int(len(same)),
+        "diff_count": int(len(diff)),
+        "same_mean": mean_same,
+        "diff_mean": mean_diff,
+        "mean_diff": mean_same - mean_diff,
+        "ratio": mean_same / mean_diff if mean_diff else math.nan,
+        "p_value": p_value,
+    }
+
+
+def covariance_matrix(
+    K: np.ndarray,
+    labels: np.ndarray,
+    pair_mask: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
     unique = np.unique(labels)
     cov = np.zeros((len(unique), len(unique)), dtype=float)
     for i, label_i in enumerate(unique):
         idx_i = np.where(labels == label_i)[0]
         for j, label_j in enumerate(unique):
             idx_j = np.where(labels == label_j)[0]
-            cov[i, j] = float(np.mean(K[np.ix_(idx_i, idx_j)]))
+            values = K[np.ix_(idx_i, idx_j)]
+            if pair_mask is not None:
+                valid = pair_mask[np.ix_(idx_i, idx_j)]
+                values = values[valid]
+            cov[i, j] = float(np.mean(values)) if np.size(values) else math.nan
     return unique, cov
 
 
@@ -799,8 +864,11 @@ def plot_wl_covariances(covariances: dict[str, dict], dataset_name: str, out_pat
         np.asarray(info["matrix"], dtype=float).ravel()
         for info in covariances.values()
     ])
-    vmin = float(np.min(all_values))
-    vmax = float(np.max(all_values))
+    finite_values = all_values[np.isfinite(all_values)]
+    if finite_values.size == 0:
+        finite_values = np.asarray([0.0, 1.0], dtype=float)
+    vmin = float(np.min(finite_values))
+    vmax = float(np.max(finite_values))
     if abs(vmax - vmin) < 1.0e-12:
         vmax = vmin + 1.0e-6
 
@@ -1029,34 +1097,65 @@ class GraphClassifier(nn.Module):
         dropout: float,
         pooling: str,
         projection_dim: int,
+        sortpool_k: int = 30,
+        pna_deg: torch.Tensor | None = None,
+        gat_heads: int = 4,
     ) -> None:
         super().__init__()
         self.model_type = model_type
         self.dropout = dropout
         self.pooling = pooling
+        self.sortpool_k = sortpool_k
         self.convs = nn.ModuleList()
         self.norms = nn.ModuleList()
 
         for layer_idx in range(num_layers):
             layer_in = in_dim if layer_idx == 0 else hidden_dim
-            mlp = make_mlp(layer_in, hidden_dim)
             if model_type == "gin":
+                mlp = make_mlp(layer_in, hidden_dim)
                 conv = GINConv(mlp)
             elif model_type == "gine":
+                mlp = make_mlp(layer_in, hidden_dim)
                 conv = GINEConv(mlp, edge_dim=edge_dim)
+            elif model_type == "dgcnn":
+                conv = GraphConv(layer_in, hidden_dim)
+            elif model_type == "gcn":
+                conv = GCNConv(layer_in, hidden_dim)
+            elif model_type == "graphsage":
+                conv = SAGEConv(layer_in, hidden_dim)
+            elif model_type == "gat":
+                heads = max(1, int(gat_heads))
+                if hidden_dim % heads != 0:
+                    raise ValueError(f"hidden_dim={hidden_dim} must be divisible by gat_heads={heads}")
+                conv = GATConv(layer_in, hidden_dim // heads, heads=heads, dropout=dropout, concat=True)
+            elif model_type == "pna":
+                if pna_deg is None:
+                    raise ValueError("PNA requires a training-fold degree histogram")
+                conv = PNAConv(
+                    layer_in,
+                    hidden_dim,
+                    aggregators=["mean", "min", "max", "std"],
+                    scalers=["identity", "amplification", "attenuation"],
+                    deg=pna_deg,
+                    towers=1,
+                    pre_layers=1,
+                    post_layers=1,
+                    divide_input=False,
+                )
             else:
                 raise ValueError(f"unknown model type: {model_type}")
             self.convs.append(conv)
             self.norms.append(nn.BatchNorm1d(hidden_dim))
 
+        graph_dim = sortpool_k * hidden_dim * num_layers if model_type == "dgcnn" else hidden_dim
         self.classifier = nn.Sequential(
-            nn.Linear(hidden_dim, hidden_dim),
+            nn.Linear(graph_dim, hidden_dim),
             nn.ReLU(),
             nn.Dropout(dropout),
             nn.Linear(hidden_dim, num_classes),
         )
         self.projector = nn.Sequential(
-            nn.Linear(hidden_dim, hidden_dim),
+            nn.Linear(graph_dim, hidden_dim),
             nn.ReLU(),
             nn.Linear(hidden_dim, projection_dim),
         )
@@ -1064,6 +1163,7 @@ class GraphClassifier(nn.Module):
     def forward(self, batch):
         x = batch.x
         edge_attr = getattr(batch, "edge_attr", None)
+        layer_outputs = []
         for conv, norm in zip(self.convs, self.norms):
             if self.model_type == "gine":
                 x = conv(x, batch.edge_index, edge_attr)
@@ -1072,8 +1172,12 @@ class GraphClassifier(nn.Module):
             x = norm(x)
             x = F.relu(x)
             x = F.dropout(x, p=self.dropout, training=self.training)
+            if self.model_type == "dgcnn":
+                layer_outputs.append(x)
 
-        if self.pooling == "mean":
+        if self.model_type == "dgcnn":
+            h = global_sort_pool(torch.cat(layer_outputs, dim=-1), batch.batch, self.sortpool_k)
+        elif self.pooling == "mean":
             h = global_mean_pool(x, batch.batch)
         else:
             h = global_add_pool(x, batch.batch)
@@ -1090,6 +1194,7 @@ class WLContrastiveLoss(nn.Module):
         kernels: torch.Tensor,
         class_scalers: torch.Tensor,
         hard_thresholds: torch.Tensor,
+        kernel_pair_masks: torch.Tensor | None,
         pair_features: torch.Tensor | None,
         affinity_mode: str,
         affinity_hidden_dim: int,
@@ -1100,11 +1205,29 @@ class WLContrastiveLoss(nn.Module):
         hard_logit_boost: float,
         hard_margin: float,
         hard_margin_weight: float,
+        negative_schemes: Iterable[str] | None = None,
+        negative_noise_std: float = 0.05,
+        negative_noise_samples: int = 1,
+        negative_noise_max_ratio: float = 0.5,
+        random_negative_weight: float = 0.2,
+        hard_negative_noise_weight: float = 0.2,
+        dimdrop_negative_weight: float = 0.2,
+        projected_negative_weight: float = 0.2,
+        projected_negative_alpha: float = 0.05,
+        projected_negative_beta: float = 0.25,
+        projected_negative_semantic_margin: float = 0.0,
+        dimdrop_top_frac: float = 0.25,
+        dimdrop_loss_margin: float = 0.02,
+        independent_noise_multiplier: float = 3.0,
     ) -> None:
         super().__init__()
         self.register_buffer("kernels", kernels.float())
         self.register_buffer("class_scalers", class_scalers.float())
         self.register_buffer("hard_thresholds", hard_thresholds.float())
+        if kernel_pair_masks is not None:
+            self.register_buffer("kernel_pair_masks", kernel_pair_masks.bool())
+        else:
+            self.kernel_pair_masks = None
         if pair_features is not None:
             self.register_buffer("pair_features", pair_features.float())
         else:
@@ -1116,6 +1239,20 @@ class WLContrastiveLoss(nn.Module):
         self.hard_logit_boost = hard_logit_boost
         self.hard_margin = hard_margin
         self.hard_margin_weight = hard_margin_weight
+        self.negative_schemes = {str(item).lower() for item in (negative_schemes or [])}
+        self.negative_noise_std = float(negative_noise_std)
+        self.negative_noise_samples = max(1, int(negative_noise_samples))
+        self.negative_noise_max_ratio = max(0.0, float(negative_noise_max_ratio))
+        self.random_negative_weight = float(random_negative_weight)
+        self.hard_negative_noise_weight = float(hard_negative_noise_weight)
+        self.dimdrop_negative_weight = float(dimdrop_negative_weight)
+        self.projected_negative_weight = float(projected_negative_weight)
+        self.projected_negative_alpha = max(0.0, float(projected_negative_alpha))
+        self.projected_negative_beta = min(0.499999, max(0.0, float(projected_negative_beta)))
+        self.projected_negative_semantic_margin = max(0.0, float(projected_negative_semantic_margin))
+        self.dimdrop_top_frac = min(1.0, max(0.0, float(dimdrop_top_frac)))
+        self.dimdrop_loss_margin = float(dimdrop_loss_margin)
+        self.independent_noise_multiplier = max(1.0, float(independent_noise_multiplier))
         self.affinity_mlp: nn.Module | None = None
         if affinity_mode == "learned":
             if self.pair_features is None:
@@ -1127,6 +1264,299 @@ class WLContrastiveLoss(nn.Module):
                 nn.Dropout(affinity_dropout),
                 nn.Linear(affinity_hidden_dim, 1),
             )
+
+    def _noise_margin_loss(
+        self,
+        z: torch.Tensor,
+        pair_weights: torch.Tensor,
+        zero: torch.Tensor,
+        *,
+        dim_mask: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, float]:
+        weights = pair_weights.float().clamp(min=0.0)
+        weights = weights.masked_fill(torch.eye(z.size(0), dtype=torch.bool, device=z.device), 0.0)
+        if weights.detach().sum().item() <= 1.0e-12 or self.negative_noise_std <= 0.0:
+            return zero, 0.0
+
+        anchor = z[:, None, :]
+        target = z[None, :, :]
+        dist = torch.linalg.norm(anchor - target, dim=-1).clamp_min(1.0e-12)
+        total = zero
+        denom = weights.sum() + 1.0e-12
+        for _ in range(self.negative_noise_samples):
+            noise = torch.randn_like(target.expand(z.size(0), -1, -1)) * self.negative_noise_std
+            if dim_mask is not None and dim_mask.any():
+                scale = torch.ones(z.size(-1), dtype=z.dtype, device=z.device)
+                scale[dim_mask] = self.independent_noise_multiplier
+                noise = noise * scale.view(1, 1, -1)
+            if self.negative_noise_max_ratio > 0.0:
+                noise_norm = torch.linalg.norm(noise, dim=-1, keepdim=True).clamp_min(1.0e-12)
+                max_norm = (self.negative_noise_max_ratio * dist).unsqueeze(-1)
+                noise = noise * torch.minimum(torch.ones_like(noise_norm), max_norm / noise_norm)
+            noisy_target = F.normalize(target + noise, dim=-1)
+            cosine = (anchor * noisy_target).sum(dim=-1)
+            margin_violation = F.relu(cosine - self.hard_margin).pow(2)
+            total = total + (weights * margin_violation).sum() / denom
+        return total / float(self.negative_noise_samples), float(weights.detach().sum().cpu())
+
+    def _supervised_contrastive_proxy(
+        self,
+        z: torch.Tensor,
+        valid: torch.Tensor,
+        pos_mask: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> torch.Tensor:
+        logits = ((z @ z.t()) / self.tau).masked_fill(~valid, -1.0e9)
+        log_prob = logits - torch.logsumexp(logits, dim=1, keepdim=True)
+        pos_scores = pos_mask.float()
+        pos_norm = pos_scores.sum(dim=1, keepdim=True)
+        usable = pos_norm.squeeze(1) > 1.0e-12
+        if not usable.any():
+            return zero
+        q = pos_scores / (pos_norm + 1.0e-12)
+        return (-(q * log_prob).sum(dim=1))[usable].mean()
+
+    def _dimension_drop_mask(
+        self,
+        z: torch.Tensor,
+        valid: torch.Tensor,
+        pos_mask: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> torch.Tensor:
+        dim = int(z.size(-1))
+        if dim <= 1:
+            return torch.zeros(dim, dtype=torch.bool, device=z.device)
+        base_loss = self._supervised_contrastive_proxy(z, valid, pos_mask, zero).detach()
+        scores = []
+        for col in range(dim):
+            dropped = z.clone()
+            dropped[:, col] = 0.0
+            dropped = F.normalize(dropped, dim=-1)
+            dropped_loss = self._supervised_contrastive_proxy(dropped, valid, pos_mask, zero).detach()
+            scores.append(dropped_loss - base_loss)
+        score_tensor = torch.stack(scores)
+        mask = score_tensor > self.dimdrop_loss_margin
+        min_count = max(1, int(math.ceil(dim * self.dimdrop_top_frac))) if self.dimdrop_top_frac > 0.0 else 0
+        if min_count > 0 and int(mask.sum().detach().cpu()) < min_count:
+            top_count = min(min_count, dim)
+            top_idx = torch.topk(score_tensor, k=top_count).indices
+            mask = torch.zeros(dim, dtype=torch.bool, device=z.device)
+            mask[top_idx] = True
+        return mask
+
+    def _projected_filtered_noise_loss(
+        self,
+        z: torch.Tensor,
+        y: torch.Tensor,
+        neg_mask: torch.Tensor,
+        pair_weights: torch.Tensor,
+        zero: torch.Tensor,
+        *,
+        metric_prefix: str,
+        dim_mask: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        metrics = {
+            metric_prefix: 0.0,
+            f"{metric_prefix}_pairs": 0.0,
+            f"{metric_prefix}_accept_rate": 0.0,
+        }
+        weights = pair_weights.float().clamp(min=0.0) * neg_mask.float()
+        weights = weights.masked_fill(torch.eye(z.size(0), dtype=torch.bool, device=z.device), 0.0)
+        if weights.detach().sum().item() <= 1.0e-12 or self.projected_negative_beta <= 0.0:
+            return zero, metrics
+        if self.projected_negative_alpha <= 0.0 and self.negative_noise_std <= 0.0:
+            return zero, metrics
+
+        with torch.no_grad():
+            labels = y.view(-1).long()
+            z_base = z.detach()
+            pair_dist = torch.cdist(z_base, z_base, p=2)
+            inf = torch.full_like(pair_dist, float("inf"))
+            cross_dist = torch.where(neg_mask, pair_dist, inf)
+            min_cross = cross_dist.min(dim=1).values
+            min_cross = torch.where(torch.isfinite(min_cross), min_cross, torch.zeros_like(min_cross))
+            target_radius = (self.projected_negative_beta * min_cross).view(1, -1)
+
+            anchor = z_base[:, None, :]
+            target = z_base[None, :, :]
+            base_dist = torch.linalg.norm(anchor - target, dim=-1).clamp_min(1.0e-12)
+            direction = (anchor - target) / base_dist.unsqueeze(-1)
+            if dim_mask is not None and dim_mask.any():
+                dim_scale = dim_mask.to(dtype=z.dtype, device=z.device).view(1, 1, -1)
+                direction = direction * dim_scale
+                direction_norm = torch.linalg.norm(direction, dim=-1, keepdim=True)
+                direction = torch.where(
+                    direction_norm > 1.0e-12,
+                    direction / direction_norm.clamp_min(1.0e-12),
+                    torch.zeros_like(direction),
+                )
+            source_mask = (weights > 1.0e-12) & (target_radius > 1.0e-12)
+            source_candidates = float(source_mask.sum().detach().cpu())
+
+        total = zero
+        accepted_weight = 0.0
+        accepted_count = 0.0
+        candidate_count = source_candidates * float(self.negative_noise_samples)
+        for _ in range(self.negative_noise_samples):
+            with torch.no_grad():
+                if self.negative_noise_std > 0.0:
+                    noise = torch.randn_like(direction) * self.negative_noise_std
+                else:
+                    noise = torch.zeros_like(direction)
+                if dim_mask is not None and dim_mask.any():
+                    noise = noise * dim_mask.to(dtype=z.dtype, device=z.device).view(1, 1, -1)
+                delta = self.projected_negative_alpha * direction + noise
+                delta_norm = torch.linalg.norm(delta, dim=-1, keepdim=True).clamp_min(1.0e-12)
+                max_norm = target_radius.unsqueeze(-1)
+                delta = delta * torch.minimum(torch.ones_like(delta_norm), max_norm / delta_norm)
+                projected_norm = torch.linalg.norm(delta, dim=-1)
+                candidate = F.normalize(target + delta, dim=-1)
+
+                candidate_dist = torch.linalg.norm(anchor - candidate, dim=-1)
+                candidate_to_points = torch.linalg.norm(
+                    candidate.unsqueeze(2) - z_base.view(1, 1, z_base.size(0), z_base.size(1)),
+                    dim=-1,
+                )
+                target_labels = labels.view(1, -1, 1)
+                point_labels = labels.view(1, 1, -1)
+                same_points = target_labels == point_labels
+                other_points = target_labels != point_labels
+                same_inf = torch.full_like(candidate_to_points, float("inf"))
+                other_inf = torch.full_like(candidate_to_points, float("inf"))
+                d_same = torch.where(same_points, candidate_to_points, same_inf).min(dim=-1).values
+                d_other = torch.where(other_points, candidate_to_points, other_inf).min(dim=-1).values
+                semantic = d_same + self.projected_negative_semantic_margin < d_other
+                keep = (
+                    source_mask
+                    & (candidate_dist < base_dist)
+                    & (projected_norm <= target_radius + 1.0e-6)
+                    & semantic
+                )
+                kept_weights = weights * keep.float()
+                denom = kept_weights.sum()
+
+            if denom.detach().item() <= 1.0e-12:
+                continue
+            candidate_live = F.normalize(z[None, :, :] + delta.detach(), dim=-1)
+            cosine = (z[:, None, :] * candidate_live).sum(dim=-1)
+            margin_violation = F.relu(cosine - self.hard_margin).pow(2)
+            total = total + (kept_weights * margin_violation).sum() / (denom + 1.0e-12)
+            accepted_weight += float(denom.detach().cpu())
+            accepted_count += float(keep.sum().detach().cpu())
+
+        loss = total / float(self.negative_noise_samples)
+        metrics[metric_prefix] = float(loss.detach().cpu())
+        metrics[f"{metric_prefix}_pairs"] = accepted_weight / float(self.negative_noise_samples)
+        if candidate_count > 0.0:
+            metrics[f"{metric_prefix}_accept_rate"] = accepted_count / candidate_count
+        return loss, metrics
+
+    def _projected_hard_noise_loss(
+        self,
+        z: torch.Tensor,
+        y: torch.Tensor,
+        neg_mask: torch.Tensor,
+        hard_pair_weights: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        return self._projected_filtered_noise_loss(
+            z,
+            y,
+            neg_mask,
+            hard_pair_weights,
+            zero,
+            metric_prefix="projected_hard_noise",
+        )
+
+    def _augmented_negative_losses(
+        self,
+        z: torch.Tensor,
+        y: torch.Tensor,
+        valid: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+        hard_weights: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        total = zero
+        metrics = {
+            "random_noise": 0.0,
+            "random_noise_pairs": 0.0,
+            "hard_noise": 0.0,
+            "hard_noise_pairs": 0.0,
+            "dimdrop_noise": 0.0,
+            "dimdrop_noise_pairs": 0.0,
+            "dimdrop_dims": 0.0,
+            "projected_hard_noise": 0.0,
+            "projected_hard_noise_pairs": 0.0,
+            "projected_hard_noise_accept_rate": 0.0,
+            "filtered_random_noise": 0.0,
+            "filtered_random_noise_pairs": 0.0,
+            "filtered_random_noise_accept_rate": 0.0,
+            "dimdrop_projected_noise": 0.0,
+            "dimdrop_projected_noise_pairs": 0.0,
+            "dimdrop_projected_noise_accept_rate": 0.0,
+            "dimdrop_projected_dims": 0.0,
+        }
+        if "random_noise" in self.negative_schemes and self.random_negative_weight > 0.0:
+            loss, count = self._noise_margin_loss(z, neg_mask.float(), zero)
+            total = total + self.random_negative_weight * loss
+            metrics["random_noise"] = float(loss.detach().cpu())
+            metrics["random_noise_pairs"] = count
+
+        hard_pair_weights = hard_weights.detach().clamp(min=0.0) * neg_mask.float()
+        if "filtered_random_noise" in self.negative_schemes and self.random_negative_weight > 0.0:
+            loss, filtered_metrics = self._projected_filtered_noise_loss(
+                z,
+                y,
+                neg_mask,
+                neg_mask.float(),
+                zero,
+                metric_prefix="filtered_random_noise",
+            )
+            total = total + self.random_negative_weight * loss
+            metrics.update(filtered_metrics)
+
+        if "hard_noise" in self.negative_schemes and self.hard_negative_noise_weight > 0.0:
+            loss, count = self._noise_margin_loss(z, hard_pair_weights, zero)
+            total = total + self.hard_negative_noise_weight * loss
+            metrics["hard_noise"] = float(loss.detach().cpu())
+            metrics["hard_noise_pairs"] = count
+
+        if "projected_hard_noise" in self.negative_schemes and self.projected_negative_weight > 0.0:
+            loss, projected_metrics = self._projected_hard_noise_loss(z, y, neg_mask, hard_pair_weights, zero)
+            total = total + self.projected_negative_weight * loss
+            metrics.update(projected_metrics)
+
+        if "dimdrop_noise" in self.negative_schemes and self.dimdrop_negative_weight > 0.0:
+            dim_mask = self._dimension_drop_mask(z, valid, pos_mask, zero)
+            weights = hard_pair_weights
+            if weights.detach().sum().item() <= 1.0e-12:
+                weights = neg_mask.float()
+            loss, count = self._noise_margin_loss(z, weights, zero, dim_mask=dim_mask)
+            total = total + self.dimdrop_negative_weight * loss
+            metrics["dimdrop_noise"] = float(loss.detach().cpu())
+            metrics["dimdrop_noise_pairs"] = count
+            metrics["dimdrop_dims"] = float(dim_mask.detach().sum().cpu())
+
+        if "dimdrop_projected_noise" in self.negative_schemes and self.dimdrop_negative_weight > 0.0:
+            dim_mask = self._dimension_drop_mask(z, valid, pos_mask, zero)
+            weights = hard_pair_weights
+            if weights.detach().sum().item() <= 1.0e-12:
+                weights = neg_mask.float()
+            loss, dim_projected_metrics = self._projected_filtered_noise_loss(
+                z,
+                y,
+                neg_mask,
+                weights,
+                zero,
+                metric_prefix="dimdrop_projected_noise",
+                dim_mask=dim_mask,
+            )
+            total = total + self.dimdrop_negative_weight * loss
+            metrics.update(dim_projected_metrics)
+            metrics["dimdrop_projected_dims"] = float(dim_mask.detach().sum().cpu())
+        return total, metrics
 
     def _forward_learned(
         self,
@@ -1183,10 +1613,20 @@ class WLContrastiveLoss(nn.Module):
             hard_margin = zero
             hard_pair_count = 0.0
 
+        augmented, aug_metrics = self._augmented_negative_losses(
+            z,
+            y,
+            valid,
+            pos_mask,
+            neg_mask,
+            pair_affinity.detach() * neg_mask.float(),
+            zero,
+        )
         total = (
             contrastive
             + self.hard_margin_weight * hard_margin
             + self.affinity_supervision_weight * affinity_supervision
+            + augmented
         )
         metrics = {
             "contrastive": float(contrastive.detach().cpu()),
@@ -1195,6 +1635,7 @@ class WLContrastiveLoss(nn.Module):
             "affinity_supervision": float(affinity_supervision.detach().cpu()),
             "affinity_mean": float(pair_affinity[valid].mean().detach().cpu()) if valid.any() else 0.0,
         }
+        metrics.update(aug_metrics)
         return total, metrics
 
     @torch.no_grad()
@@ -1235,6 +1676,10 @@ class WLContrastiveLoss(nn.Module):
         neg_mask = (~same) & valid
 
         batch_kernels = self.kernels[:, ids][:, :, ids]
+        if self.kernel_pair_masks is not None:
+            batch_kernel_masks = self.kernel_pair_masks[:, ids][:, :, ids]
+        else:
+            batch_kernel_masks = None
         cosine = z @ z.t()
         base_logits = (cosine / self.tau).masked_fill(~valid, -1.0e9)
 
@@ -1258,22 +1703,29 @@ class WLContrastiveLoss(nn.Module):
         hard_num = zero
         hard_den = zero
         hard_pair_count = 0.0
+        hard_noise_weights = torch.zeros_like(cosine)
 
         for order_idx in range(batch_kernels.size(0)):
             scaler = anchor_scalers[:, order_idx].clamp(0.0, 1.0)
             if torch.max(scaler).detach().item() <= 1.0e-12:
                 continue
 
+            order_valid = valid
+            if batch_kernel_masks is not None:
+                order_valid = order_valid & batch_kernel_masks[order_idx]
+            order_pos_mask = pos_mask & order_valid
+            order_neg_mask = neg_mask & order_valid
+
             wl_pair = batch_kernels[order_idx].clamp(0.0, 1.0)
             threshold = anchor_thresholds[:, order_idx].view(-1, 1).clamp(0.0, 1.0)
             denom = torch.clamp(1.0 - threshold, min=1.0e-6)
             hard_strength = torch.zeros_like(wl_pair)
-            hard_strength[neg_mask] = F.relu(((wl_pair - threshold) / denom)[neg_mask])
+            hard_strength[order_neg_mask] = F.relu(((wl_pair - threshold) / denom)[order_neg_mask])
             hard_strength = hard_strength.clamp(max=1.0)
 
             logits = base_logits + self.hard_logit_boost * hard_strength
             log_prob = logits - torch.logsumexp(logits, dim=1, keepdim=True)
-            pos_scores = torch.exp(wl_pair / self.wl_tau) * pos_mask.float()
+            pos_scores = torch.exp(wl_pair / self.wl_tau) * order_pos_mask.float()
             pos_norm = pos_scores.sum(dim=1, keepdim=True)
             usable = (pos_norm.squeeze(1) > 1.0e-12) & (scaler > 1.0e-12)
             if usable.any():
@@ -1283,7 +1735,8 @@ class WLContrastiveLoss(nn.Module):
                 contrastive_den = contrastive_den + scaler[usable].sum()
 
             hard_pair_weight = hard_strength * scaler.view(-1, 1)
-            hard_pair_mask = neg_mask & (hard_pair_weight > 1.0e-12)
+            hard_noise_weights = torch.maximum(hard_noise_weights, hard_pair_weight.detach())
+            hard_pair_mask = order_neg_mask & (hard_pair_weight > 1.0e-12)
             if hard_pair_mask.any():
                 margin_violation = F.relu(cosine - self.hard_margin).pow(2)
                 hard_num = hard_num + (hard_pair_weight[hard_pair_mask] * margin_violation[hard_pair_mask]).sum()
@@ -1293,7 +1746,17 @@ class WLContrastiveLoss(nn.Module):
         contrastive = contrastive_num / (contrastive_den + 1.0e-12) if contrastive_den.detach().item() > 0 else zero
         hard_margin = hard_num / (hard_den + 1.0e-12) if hard_den.detach().item() > 0 else zero
 
-        total = contrastive + self.hard_margin_weight * hard_margin
+        augmented, aug_metrics = self._augmented_negative_losses(
+            z,
+            y,
+            valid,
+            pos_mask,
+            neg_mask,
+            hard_noise_weights,
+            zero,
+        )
+
+        total = contrastive + self.hard_margin_weight * hard_margin + augmented
         metrics = {
             "contrastive": float(contrastive.detach().cpu()),
             "hard_margin": float(hard_margin.detach().cpu()),
@@ -1301,6 +1764,7 @@ class WLContrastiveLoss(nn.Module):
             "affinity_supervision": 0.0,
             "affinity_mean": 0.0,
         }
+        metrics.update(aug_metrics)
         return total, metrics
 
 
@@ -1362,23 +1826,41 @@ def preprocess_data_list(
     return data_list, in_dim, edge_dim
 
 
+def pna_degree_histogram(data_list: list, train_idx: list[int]) -> torch.Tensor:
+    degrees = []
+    for idx in train_idx:
+        data = data_list[int(idx)]
+        degrees.append(degree(data.edge_index[1], num_nodes=data.num_nodes, dtype=torch.long))
+    if not degrees:
+        return torch.ones(1, dtype=torch.long)
+    all_degrees = torch.cat(degrees, dim=0)
+    return torch.bincount(all_degrees, minlength=int(all_degrees.max().item()) + 1)
+
+
 def compute_class_scalers(
     kernels: list[np.ndarray],
     labels: np.ndarray,
+    kernel_pair_masks: list[np.ndarray] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     num_orders = len(kernels)
     num_classes = int(labels.max()) + 1
     scores = np.zeros((num_classes, num_orders), dtype=np.float64)
 
     for order_idx, kernel in enumerate(kernels):
-        classes, cov = covariance_matrix(kernel, labels)
+        pair_mask = kernel_pair_masks[order_idx] if kernel_pair_masks is not None else None
+        classes, cov = covariance_matrix(kernel, labels, pair_mask=pair_mask)
         class_to_pos = {int(label): pos for pos, label in enumerate(classes)}
         for label in range(num_classes):
             pos = class_to_pos.get(label)
             if pos is None or len(classes) <= 1:
                 continue
             self_cov = float(cov[pos, pos])
+            if not math.isfinite(self_cov):
+                continue
             off_cov = np.delete(cov[pos], pos)
+            off_cov = off_cov[np.isfinite(off_cov)]
+            if off_cov.size == 0:
+                continue
             hardest_off = float(np.max(off_cov))
             margin = self_cov - hardest_off
             remaining_gap = max(1.0e-12, 1.0 - hardest_off)
@@ -1393,6 +1875,7 @@ def compute_hard_threshold(
     class_scalers: np.ndarray,
     *,
     quantile: float,
+    kernel_pair_masks: list[np.ndarray] | None = None,
 ) -> np.ndarray:
     num_classes, num_orders = class_scalers.shape
     thresholds = np.ones((num_classes, num_orders), dtype=np.float64)
@@ -1403,6 +1886,9 @@ def compute_hard_threshold(
         diff = labels != label
         for order_idx, kernel in enumerate(kernels):
             values = kernel[np.ix_(anchors, diff)].reshape(-1)
+            if kernel_pair_masks is not None:
+                mask_values = kernel_pair_masks[order_idx][np.ix_(anchors, diff)].reshape(-1)
+                values = values[mask_values]
             if len(values):
                 thresholds[label, order_idx] = float(np.quantile(values, quantile))
     return thresholds
@@ -1419,6 +1905,7 @@ def compute_wl_bundle(
     h3: int,
     max_3wl_nodes: int,
     max_3wl_work: int,
+    partial_3wl_node_threshold: int,
     score_floor: float,
     hard_quantile: float,
     node_label_mask: set[int] | None,
@@ -1441,14 +1928,19 @@ def compute_wl_bundle(
 ) -> dict:
     graphs = [build_labeled_graph(dataset[int(i)], node_label_mask=node_label_mask) for i in selected]
     stats, stat_names, stat_summaries = structural_stats(graphs)
-    max_nodes = max(graph_size(graph) for graph in graphs) if graphs else 0
-    if 3 in orders and h3 > 0 and max_nodes > max_3wl_nodes:
+    graph_sizes = np.asarray([graph_size(graph) for graph in graphs], dtype=np.int64)
+    max_nodes = int(np.max(graph_sizes)) if graph_sizes.size else 0
+    use_partial_3wl = 3 in orders and partial_3wl_node_threshold > 0
+    full_3wl_sizes = graph_sizes
+    if use_partial_3wl:
+        full_3wl_sizes = graph_sizes[graph_sizes < int(partial_3wl_node_threshold)]
+    if 3 in orders and h3 > 0 and not use_partial_3wl and max_nodes > max_3wl_nodes:
         raise RuntimeError(
             f"3-WL requested but selected max_nodes={max_nodes} exceeds --max-3wl-nodes={max_3wl_nodes}"
         )
     if 3 in orders and h3 > 0 and max_3wl_work > 0:
-        sizes = np.asarray([graph_size(graph) for graph in graphs], dtype=object)
-        work = int((sizes ** 4).sum())
+        sizes = full_3wl_sizes.astype(object)
+        work = int((sizes ** 4).sum()) if sizes.size else 0
         if work > max_3wl_work:
             raise RuntimeError(
                 f"3-WL h={h3} estimated sum(n^4)={work} exceeds --max-3wl-work={max_3wl_work}"
@@ -1456,6 +1948,7 @@ def compute_wl_bundle(
 
     kernels: list[np.ndarray] = []
     raw_kernels: list[np.ndarray] = []
+    kernel_pair_masks: list[np.ndarray] = []
     kernel_names: list[str] = []
     soft_wl_metadata: dict[str, dict] = {}
     hard_reference_kernels: dict[int, tuple[np.ndarray, np.ndarray]] = {}
@@ -1469,13 +1962,50 @@ def compute_wl_bundle(
         elif order == 2:
             features = wl2_features(graphs, h2)
         elif order == 3:
-            features = wl3_h0_features(graphs) if h3 == 0 else wl3_features(graphs, h3)
+            if use_partial_3wl:
+                eligible_local = np.where(graph_sizes < int(partial_3wl_node_threshold))[0].astype(int)
+                eligible_graphs = [graphs[int(idx)] for idx in eligible_local]
+                pair_mask = np.zeros((len(graphs), len(graphs)), dtype=bool)
+                if eligible_local.size:
+                    pair_mask[np.ix_(eligible_local, eligible_local)] = True
+                features = (wl3_h0_features(eligible_graphs) if h3 == 0 else wl3_features(eligible_graphs, h3)) if eligible_graphs else []
+            else:
+                eligible_local = None
+                pair_mask = np.ones((len(graphs), len(graphs)), dtype=bool)
+                features = wl3_h0_features(graphs) if h3 == 0 else wl3_features(graphs, h3)
         else:
             raise ValueError(f"unsupported WL order: {order}")
-        if wl_match_mode == "soft":
+        if order != 3:
+            pair_mask = np.ones((len(graphs), len(graphs)), dtype=bool)
+            eligible_local = None
+
+        if order == 3 and use_partial_3wl and not features:
+            raw_kernel = np.zeros((len(graphs), len(graphs)), dtype=np.float32)
+            norm_kernel = np.zeros((len(graphs), len(graphs)), dtype=np.float32)
+            soft_info = {
+                "num_colors": 0,
+                "partial_3wl": True,
+                "eligible_graphs": 0,
+                "node_threshold": int(partial_3wl_node_threshold),
+                "kernel": "3-WL skipped because no selected graph satisfied the partial node threshold",
+                "positive_pairs_sampled": 0,
+                "seconds": 0.0,
+            }
+            if wl_match_mode == "soft":
+                soft_wl_metadata[str(order)] = soft_info
+            kernel_name = f"{'Soft ' if wl_match_mode == 'soft' else ''}3-WL(<{partial_3wl_node_threshold} nodes)"
+        elif wl_match_mode == "soft":
             if soft_wl_save_hard_reference:
                 hard_raw_kernel, hard_norm_kernel = kernel_from_features(features)
-                hard_reference_kernels[order] = (hard_raw_kernel, hard_norm_kernel)
+                if order == 3 and use_partial_3wl:
+                    full_hard_raw = np.zeros((len(graphs), len(graphs)), dtype=np.float32)
+                    full_hard_norm = np.zeros((len(graphs), len(graphs)), dtype=np.float32)
+                    assert eligible_local is not None
+                    full_hard_raw[np.ix_(eligible_local, eligible_local)] = hard_raw_kernel
+                    full_hard_norm[np.ix_(eligible_local, eligible_local)] = hard_norm_kernel
+                    hard_reference_kernels[order] = (full_hard_raw, full_hard_norm)
+                else:
+                    hard_reference_kernels[order] = (hard_raw_kernel, hard_norm_kernel)
             raw_kernel, norm_kernel, soft_info = soft_wl_kernel_from_features(
                 features,
                 dim=soft_wl_dim,
@@ -1492,17 +2022,41 @@ def compute_wl_bundle(
                 init_mode=soft_wl_init_mode,
             )
             soft_wl_metadata[str(order)] = soft_info
-            kernel_name = f"Soft {order}-WL" if order != 3 or h3 != 0 else "Soft 3-WL(h=0)"
+            if order == 3 and use_partial_3wl:
+                full_raw = np.zeros((len(graphs), len(graphs)), dtype=np.float32)
+                full_norm = np.zeros((len(graphs), len(graphs)), dtype=np.float32)
+                assert eligible_local is not None
+                full_raw[np.ix_(eligible_local, eligible_local)] = raw_kernel
+                full_norm[np.ix_(eligible_local, eligible_local)] = norm_kernel
+                raw_kernel = full_raw
+                norm_kernel = full_norm
+                soft_info["partial_3wl"] = True
+                soft_info["eligible_graphs"] = int(eligible_local.size)
+                soft_info["node_threshold"] = int(partial_3wl_node_threshold)
+                kernel_name = f"Soft 3-WL(<{partial_3wl_node_threshold} nodes)"
+            else:
+                kernel_name = f"Soft {order}-WL" if order != 3 or h3 != 0 else "Soft 3-WL(h=0)"
         else:
             hard_raw_kernel, hard_norm_kernel = kernel_from_features(features)
-            hard_reference_kernels[order] = (hard_raw_kernel, hard_norm_kernel)
             raw_kernel, norm_kernel = hard_raw_kernel, hard_norm_kernel
-            kernel_name = f"{order}-WL" if order != 3 or h3 != 0 else "3-WL(h=0)"
+            if order == 3 and use_partial_3wl:
+                full_raw = np.zeros((len(graphs), len(graphs)), dtype=np.float32)
+                full_norm = np.zeros((len(graphs), len(graphs)), dtype=np.float32)
+                assert eligible_local is not None
+                full_raw[np.ix_(eligible_local, eligible_local)] = raw_kernel
+                full_norm[np.ix_(eligible_local, eligible_local)] = norm_kernel
+                raw_kernel = full_raw
+                norm_kernel = full_norm
+                kernel_name = f"3-WL(<{partial_3wl_node_threshold} nodes)"
+            else:
+                kernel_name = f"{order}-WL" if order != 3 or h3 != 0 else "3-WL(h=0)"
+            hard_reference_kernels[order] = (raw_kernel, norm_kernel)
         raw_kernels.append(raw_kernel)
         kernels.append(norm_kernel)
+        kernel_pair_masks.append(pair_mask)
         kernel_names.append(kernel_name)
-        analyses[kernel_name] = analyze_kernel(norm_kernel, labels, kernel_name)
-        classes, cov = covariance_matrix(norm_kernel, labels)
+        analyses[kernel_name] = analyze_kernel(norm_kernel, labels, kernel_name, pair_mask=pair_mask)
+        classes, cov = covariance_matrix(norm_kernel, labels, pair_mask=pair_mask)
         covariances[kernel_name] = {
             "classes": classes.astype(int).tolist(),
             "matrix": cov.tolist(),
@@ -1512,8 +2066,14 @@ def compute_wl_bundle(
             flush=True,
         )
 
-    informative_scores, class_scalers = compute_class_scalers(kernels, labels)
-    hard_thresholds = compute_hard_threshold(kernels, labels, class_scalers, quantile=hard_quantile)
+    informative_scores, class_scalers = compute_class_scalers(kernels, labels, kernel_pair_masks=kernel_pair_masks)
+    hard_thresholds = compute_hard_threshold(
+        kernels,
+        labels,
+        class_scalers,
+        quantile=hard_quantile,
+        kernel_pair_masks=kernel_pair_masks,
+    )
     pair_features_raw, pair_features, pair_feature_names = pair_feature_bundle(
         kernels,
         kernel_names,
@@ -1534,6 +2094,7 @@ def compute_wl_bundle(
         "pair_features": pair_features,
         "pair_features_raw": pair_features_raw,
         "pair_feature_names": np.asarray(pair_feature_names),
+        "kernel_pair_masks": np.stack(kernel_pair_masks, axis=0).astype(bool),
         "graph_structural_stats": stats,
         "graph_structural_stat_names": np.asarray(stat_names),
     }
@@ -1573,9 +2134,9 @@ def compute_wl_bundle(
         "h": {"1": h1, "2": h2, "3": h3},
         "wl_initial_colors": "discrete node labels from data.x; one-hot rows use argmax labels",
         "max_nodes": int(max_nodes),
-        "estimated_3wl_work_sum_n4": estimate_3wl_work(
-            np.asarray([graph_size(graph) for graph in graphs], dtype=np.int64)
-        ),
+        "estimated_3wl_work_sum_n4": estimate_3wl_work(full_3wl_sizes.astype(np.int64)),
+        "partial_3wl_node_threshold": int(partial_3wl_node_threshold) if use_partial_3wl else None,
+        "partial_3wl_eligible_graphs": int(full_3wl_sizes.size) if use_partial_3wl else None,
         "score_floor": score_floor,
         "hard_quantile": hard_quantile,
         "hard_thresholds": hard_thresholds.tolist(),
@@ -1615,6 +2176,7 @@ def compute_wl_bundle(
         "pair_features": pair_features,
         "pair_features_raw": pair_features_raw,
         "pair_feature_names": pair_feature_names,
+        "kernel_pair_masks": kernel_pair_masks,
         "graph_structural_stats": stats,
         "graph_structural_stat_names": stat_names,
         "graph_structural_stats_per_graph": stat_summaries,
@@ -1712,11 +2274,18 @@ def train_variant(
         class_scalers_tensor = torch.tensor(wl_bundle["class_scalers"], dtype=torch.float, device=device)
         hard_thresholds_tensor = torch.tensor(wl_bundle["hard_thresholds"], dtype=torch.float, device=device)
         pair_features_tensor = torch.tensor(wl_bundle["pair_features"], dtype=torch.float, device=device)
+        kernel_pair_masks = wl_bundle.get("kernel_pair_masks")
+        kernel_pair_masks_tensor = (
+            torch.tensor(np.stack(kernel_pair_masks, axis=0), dtype=torch.bool, device=device)
+            if kernel_pair_masks is not None
+            else None
+        )
     else:
         kernels_tensor = None
         class_scalers_tensor = None
         hard_thresholds_tensor = None
         pair_features_tensor = None
+        kernel_pair_masks_tensor = None
 
     if args.cv_folds > 1:
         all_splits = stratified_kfold(labels, args.cv_folds, seed=args.seed, protocol=args.cv_protocol)
@@ -1752,6 +2321,7 @@ def train_variant(
         if pooling == "auto":
             pooling = "mean" if dataset_name in social_datasets else "add"
 
+        pna_deg = pna_degree_histogram(data_list, train_idx) if model_type == "pna" else None
         model = GraphClassifier(
             model_type=model_type,
             in_dim=in_dim,
@@ -1762,12 +2332,16 @@ def train_variant(
             dropout=args.dropout,
             pooling=pooling,
             projection_dim=args.projection_dim,
+            sortpool_k=args.sortpool_k,
+            pna_deg=pna_deg,
+            gat_heads=getattr(args, "gat_heads", 4),
         ).to(device)
         if use_contrastive:
             contrastive_loss = WLContrastiveLoss(
                 kernels=kernels_tensor,
                 class_scalers=class_scalers_tensor,
                 hard_thresholds=hard_thresholds_tensor,
+                kernel_pair_masks=kernel_pair_masks_tensor,
                 pair_features=pair_features_tensor,
                 affinity_mode=args.affinity_mode,
                 affinity_hidden_dim=args.affinity_hidden_dim,
@@ -1778,6 +2352,20 @@ def train_variant(
                 hard_logit_boost=args.hard_logit_boost,
                 hard_margin=args.hard_margin,
                 hard_margin_weight=args.hard_margin_weight,
+                negative_schemes=getattr(args, "negative_schemes", []),
+                negative_noise_std=getattr(args, "negative_noise_std", 0.05),
+                negative_noise_samples=getattr(args, "negative_noise_samples", 1),
+                negative_noise_max_ratio=getattr(args, "negative_noise_max_ratio", 0.5),
+                random_negative_weight=getattr(args, "random_negative_weight", 0.2),
+                hard_negative_noise_weight=getattr(args, "hard_negative_noise_weight", 0.2),
+                dimdrop_negative_weight=getattr(args, "dimdrop_negative_weight", 0.2),
+                projected_negative_weight=getattr(args, "projected_negative_weight", 0.2),
+                projected_negative_alpha=getattr(args, "projected_negative_alpha", 0.05),
+                projected_negative_beta=getattr(args, "projected_negative_beta", 0.25),
+                projected_negative_semantic_margin=getattr(args, "projected_negative_semantic_margin", 0.0),
+                dimdrop_top_frac=getattr(args, "dimdrop_top_frac", 0.25),
+                dimdrop_loss_margin=getattr(args, "dimdrop_loss_margin", 0.02),
+                independent_noise_multiplier=getattr(args, "independent_noise_multiplier", 3.0),
             ).to(device)
             optimizer_params = list(model.parameters()) + list(contrastive_loss.parameters())
         else:
@@ -1906,6 +2494,8 @@ def resolve_models(requested: str, dataset: TUDataset) -> list[str]:
         return ["gine"] if dataset.num_edge_features > 0 else ["gin"]
     if requested == "both":
         return ["gin", "gine"]
+    if requested == "all":
+        return ["gin", "gine", "dgcnn", "gcn", "graphsage", "gat", "pna"]
     return [requested]
 
 
@@ -2090,7 +2680,10 @@ def plot_figure4_report(records: list[TrainRecord], args, out_dir: Path) -> Path
         for order in [1, 2, 3]:
             _, info = covariance_info_for_order(covariances, order, args.h3)
             if info is not None:
-                cov_values.append(np.asarray(info["matrix"], dtype=float))
+                values = np.asarray(info["matrix"], dtype=float)
+                values = values[np.isfinite(values)]
+                if values.size:
+                    cov_values.append(values)
         if cov_values:
             cov_vmin = float(min(np.min(item) for item in cov_values))
             cov_vmax = float(max(np.max(item) for item in cov_values))
@@ -2279,8 +2872,13 @@ def write_report(records: list[TrainRecord], process_log: list[str], args, out_d
             f"- Max graphs: {args.max_graphs}",
             f"- Max nodes: {args.max_nodes}",
             f"- Max 3-WL nodes: {args.max_3wl_nodes}",
+            f"- Partial 3-WL node threshold: {args.partial_3wl_node_threshold if args.partial_3wl_node_threshold > 0 else 'disabled'}",
             f"- Contrastive weight: {args.contrastive_weight}",
             f"- Hard negative quantile: {args.hard_quantile}",
+            f"- Negative schemes: {', '.join(args.negative_schemes) if args.negative_schemes else 'none'}",
+            f"- Negative noise std/samples/max-ratio: {args.negative_noise_std}/{args.negative_noise_samples}/{args.negative_noise_max_ratio}",
+            f"- Negative weights random/hard/dimdrop/projected: {args.random_negative_weight}/{args.hard_negative_noise_weight}/{args.dimdrop_negative_weight}/{args.projected_negative_weight}",
+            f"- Projected hard alpha/beta/semantic-margin: {args.projected_negative_alpha}/{args.projected_negative_beta}/{args.projected_negative_semantic_margin}",
             "",
             "## Performance",
             "",
@@ -2446,7 +3044,7 @@ def parse_args():
     parser.add_argument("--results-dir", type=Path, default=Path("results/gin_gine_wl"))
     parser.add_argument("--run-name", type=str, default="")
     parser.add_argument("--mode", choices=["baseline", "wlcl", "both"], default="both")
-    parser.add_argument("--models", choices=["auto", "gin", "gine", "both"], default="auto")
+    parser.add_argument("--models", choices=["auto", "gin", "gine", "dgcnn", "gcn", "graphsage", "gat", "pna", "both", "all"], default="auto")
     parser.add_argument("--max-graphs", type=int, default=None)
     parser.add_argument("--max-nodes", type=int, default=None)
     parser.add_argument("--degree-cap", type=int, default=100)
@@ -2467,6 +3065,8 @@ def parse_args():
     parser.add_argument("--num-layers", type=int, default=3)
     parser.add_argument("--dropout", type=float, default=0.5)
     parser.add_argument("--pooling", choices=["auto", "add", "mean"], default="auto")
+    parser.add_argument("--sortpool-k", type=int, default=30)
+    parser.add_argument("--gat-heads", type=int, default=4)
     parser.add_argument("--projection-dim", type=int, default=64)
     parser.add_argument("--lr", type=float, default=0.001)
     parser.add_argument("--lr-decay-step", type=int, default=50)
@@ -2478,6 +3078,7 @@ def parse_args():
     parser.add_argument("--h3", type=int, default=2)
     parser.add_argument("--max-3wl-nodes", type=int, default=18)
     parser.add_argument("--max-3wl-work", type=int, default=0)
+    parser.add_argument("--partial-3wl-node-threshold", type=int, default=0)
     parser.add_argument("--wl-score-floor", type=float, default=0.02)
     parser.add_argument("--wl-match-mode", choices=["hard", "soft"], default="hard")
     parser.add_argument("--soft-wl-dim", type=int, default=128)
@@ -2504,6 +3105,33 @@ def parse_args():
     parser.add_argument("--hard-logit-boost", type=float, default=1.0)
     parser.add_argument("--hard-margin", type=float, default=0.0)
     parser.add_argument("--hard-margin-weight", type=float, default=1.0)
+    parser.add_argument(
+        "--negative-schemes",
+        nargs="*",
+        choices=[
+            "random_noise",
+            "hard_noise",
+            "dimdrop_noise",
+            "projected_hard_noise",
+            "filtered_random_noise",
+            "dimdrop_projected_noise",
+        ],
+        default=[],
+        help="Synthetic negative-pair augmentations added to WLCL training.",
+    )
+    parser.add_argument("--negative-noise-std", type=float, default=0.05)
+    parser.add_argument("--negative-noise-samples", type=int, default=1)
+    parser.add_argument("--negative-noise-max-ratio", type=float, default=0.5)
+    parser.add_argument("--random-negative-weight", type=float, default=0.2)
+    parser.add_argument("--hard-negative-noise-weight", type=float, default=0.2)
+    parser.add_argument("--dimdrop-negative-weight", type=float, default=0.2)
+    parser.add_argument("--projected-negative-weight", type=float, default=0.2)
+    parser.add_argument("--projected-negative-alpha", type=float, default=0.05)
+    parser.add_argument("--projected-negative-beta", type=float, default=0.25)
+    parser.add_argument("--projected-negative-semantic-margin", type=float, default=0.0)
+    parser.add_argument("--dimdrop-top-frac", type=float, default=0.25)
+    parser.add_argument("--dimdrop-loss-margin", type=float, default=0.02)
+    parser.add_argument("--independent-noise-multiplier", type=float, default=3.0)
     parser.add_argument("--save-models", action="store_true")
     parser.add_argument("--no-figure4", action="store_true")
     parser.add_argument("--no-cuda", action="store_true")
@@ -2534,7 +3162,7 @@ def main() -> None:
     process_log = [
         f"Using device: {device}",
         f"Using soft-WL device: {soft_wl_device}",
-        "Using PyG GINConv/GINEConv as the local GIN/GINE implementation.",
+        "Using PyG message-passing backbones as the local GNN implementation.",
         "Baseline variant optimizes only cross-entropy.",
         "WLCL variant adds the Figure-3 projection head and WL-guided contrastive loss.",
     ]
@@ -2582,6 +3210,7 @@ def main() -> None:
                     h3=args.h3,
                     max_3wl_nodes=args.max_3wl_nodes,
                     max_3wl_work=args.max_3wl_work,
+                    partial_3wl_node_threshold=args.partial_3wl_node_threshold,
                     score_floor=args.wl_score_floor,
                     hard_quantile=args.hard_quantile,
                     node_label_mask=wl_node_label_mask,

@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+import sys
+
+import pytest
+
+MISSING_TORCH_DEPS = importlib.util.find_spec("torch") is None or importlib.util.find_spec("torch_geometric") is None
+pytestmark = pytest.mark.skipif(MISSING_TORCH_DEPS, reason="requires torch and torch_geometric")
+
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+if not MISSING_TORCH_DEPS:
+    import torch
+    import torch.nn.functional as F
+
+    from train_gin_gine_wl_node_labels import WLContrastiveLoss  # noqa: E402
+
+
+def make_loss(scheme: str = "projected_hard_noise") -> WLContrastiveLoss:
+    return WLContrastiveLoss(
+        kernels=torch.ones(1, 4, 4),
+        class_scalers=torch.ones(2, 1),
+        hard_thresholds=torch.zeros(2, 1),
+        kernel_pair_masks=None,
+        pair_features=None,
+        affinity_mode="fixed",
+        affinity_hidden_dim=8,
+        affinity_dropout=0.0,
+        affinity_supervision_weight=0.0,
+        tau=0.2,
+        wl_tau=0.2,
+        hard_logit_boost=0.0,
+        hard_margin=0.0,
+        hard_margin_weight=0.0,
+        negative_schemes=[scheme],
+        negative_noise_std=0.0,
+        negative_noise_samples=1,
+        projected_negative_weight=1.0,
+        projected_negative_alpha=0.1,
+        projected_negative_beta=0.25,
+        projected_negative_semantic_margin=0.0,
+        dimdrop_top_frac=1.0,
+    )
+
+
+def make_embeddings() -> tuple[torch.Tensor, torch.Tensor]:
+    raw = torch.tensor(
+        [
+            [1.0, 0.0],
+            [0.96, 0.10],
+            [0.0, 1.0],
+            [0.10, 0.96],
+        ],
+        requires_grad=True,
+    )
+    return raw, F.normalize(raw, dim=-1)
+
+
+def test_projected_hard_noise_keeps_valid_candidates_and_backprops() -> None:
+    raw, z = make_embeddings()
+    y = torch.tensor([0, 0, 1, 1])
+    neg_mask = y[:, None] != y[None, :]
+    loss_fn = make_loss()
+    zero = z.sum() * 0.0
+
+    loss, metrics = loss_fn._projected_hard_noise_loss(z, y, neg_mask, neg_mask.float(), zero)
+
+    assert torch.isfinite(loss)
+    assert metrics["projected_hard_noise_pairs"] > 0.0
+    assert metrics["projected_hard_noise_accept_rate"] > 0.0
+    loss.backward()
+    assert raw.grad is not None
+    assert torch.isfinite(raw.grad).all()
+
+
+def test_projected_hard_noise_forward_reports_metrics() -> None:
+    raw, z = make_embeddings()
+    y = torch.tensor([0, 0, 1, 1])
+    matrix_id = torch.arange(4)
+    loss_fn = make_loss()
+
+    total, metrics = loss_fn(z, y, matrix_id)
+
+    assert torch.isfinite(total)
+    assert metrics["projected_hard_noise_pairs"] > 0.0
+    assert metrics["projected_hard_noise_accept_rate"] > 0.0
+    total.backward()
+    assert raw.grad is not None
+    assert torch.isfinite(raw.grad).all()
+
+
+def test_filtered_random_noise_forward_reports_metrics() -> None:
+    raw, z = make_embeddings()
+    y = torch.tensor([0, 0, 1, 1])
+    matrix_id = torch.arange(4)
+    loss_fn = make_loss("filtered_random_noise")
+
+    total, metrics = loss_fn(z, y, matrix_id)
+
+    assert torch.isfinite(total)
+    assert metrics["filtered_random_noise_pairs"] > 0.0
+    assert metrics["filtered_random_noise_accept_rate"] > 0.0
+    total.backward()
+    assert raw.grad is not None
+    assert torch.isfinite(raw.grad).all()
+
+
+def test_dimdrop_projected_noise_forward_reports_metrics() -> None:
+    raw, z = make_embeddings()
+    y = torch.tensor([0, 0, 1, 1])
+    matrix_id = torch.arange(4)
+    loss_fn = make_loss("dimdrop_projected_noise")
+
+    total, metrics = loss_fn(z, y, matrix_id)
+
+    assert torch.isfinite(total)
+    assert metrics["dimdrop_projected_noise_pairs"] > 0.0
+    assert metrics["dimdrop_projected_noise_accept_rate"] > 0.0
+    assert metrics["dimdrop_projected_dims"] > 0.0
+    total.backward()
+    assert raw.grad is not None
+    assert torch.isfinite(raw.grad).all()

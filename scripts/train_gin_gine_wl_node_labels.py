@@ -1219,6 +1219,10 @@ class WLContrastiveLoss(nn.Module):
         dimdrop_top_frac: float = 0.25,
         dimdrop_loss_margin: float = 0.02,
         independent_noise_multiplier: float = 3.0,
+        adaptive_important_noise_multiplier: float = 2.0,
+        adaptive_unimportant_noise_multiplier: float = 0.25,
+        balanced_mixup_alpha: float = 0.2,
+        balanced_mixup_noise_std: float = 0.0,
     ) -> None:
         super().__init__()
         self.register_buffer("kernels", kernels.float())
@@ -1253,6 +1257,10 @@ class WLContrastiveLoss(nn.Module):
         self.dimdrop_top_frac = min(1.0, max(0.0, float(dimdrop_top_frac)))
         self.dimdrop_loss_margin = float(dimdrop_loss_margin)
         self.independent_noise_multiplier = max(1.0, float(independent_noise_multiplier))
+        self.adaptive_important_noise_multiplier = max(0.0, float(adaptive_important_noise_multiplier))
+        self.adaptive_unimportant_noise_multiplier = max(0.0, float(adaptive_unimportant_noise_multiplier))
+        self.balanced_mixup_alpha = min(0.499999, max(0.0, float(balanced_mixup_alpha)))
+        self.balanced_mixup_noise_std = max(0.0, float(balanced_mixup_noise_std))
         self.affinity_mlp: nn.Module | None = None
         if affinity_mode == "learned":
             if self.pair_features is None:
@@ -1344,6 +1352,64 @@ class WLContrastiveLoss(nn.Module):
             mask[top_idx] = True
         return mask
 
+    def _adaptive_dimension_scale(
+        self,
+        z: torch.Tensor,
+        y: torch.Tensor,
+        valid: torch.Tensor,
+        pos_mask: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        dim = int(z.size(-1))
+        device = z.device
+        if dim <= 1:
+            scale = torch.ones(dim, dtype=z.dtype, device=device)
+            return scale, torch.zeros(dim, dtype=torch.bool, device=device)
+
+        with torch.no_grad():
+            labels = y.view(-1).long()
+            classes = torch.unique(labels)
+            global_mean = z.mean(dim=0)
+            between = torch.zeros(dim, dtype=z.dtype, device=device)
+            within = torch.zeros(dim, dtype=z.dtype, device=device)
+            for label in classes:
+                class_z = z[labels == label]
+                if class_z.numel() == 0:
+                    continue
+                class_mean = class_z.mean(dim=0)
+                between = between + float(class_z.size(0)) * (class_mean - global_mean).pow(2)
+                within = within + (class_z - class_mean).pow(2).sum(dim=0)
+            fisher = between / (within + 1.0e-6)
+            centered = z - global_mean
+            variance = centered.pow(2).mean(dim=0)
+            normed = centered / centered.pow(2).mean(dim=0).sqrt().clamp_min(1.0e-6)
+            corr = (normed.t() @ normed).abs() / max(1, int(z.size(0)))
+            corr.fill_diagonal_(0.0)
+            independence = variance * (1.0 - corr.max(dim=1).values.clamp(max=1.0))
+
+        drop_mask = self._dimension_drop_mask(z, valid, pos_mask, zero)
+        drop_score = drop_mask.to(dtype=z.dtype)
+
+        def normalize_score(values: torch.Tensor) -> torch.Tensor:
+            values = torch.nan_to_num(values.detach(), nan=0.0, posinf=0.0, neginf=0.0).clamp(min=0.0)
+            denom = values.max().clamp_min(1.0e-12)
+            return values / denom
+
+        score = normalize_score(fisher) + normalize_score(independence) + drop_score
+        top_count = max(1, int(math.ceil(dim * max(self.dimdrop_top_frac, 0.0))))
+        top_count = min(top_count, dim)
+        top_idx = torch.topk(score, k=top_count).indices
+        important = torch.zeros(dim, dtype=torch.bool, device=device)
+        important[top_idx] = True
+        scale = torch.full(
+            (dim,),
+            self.adaptive_unimportant_noise_multiplier,
+            dtype=z.dtype,
+            device=device,
+        )
+        scale[important] = self.adaptive_important_noise_multiplier
+        return scale, important
+
     def _projected_filtered_noise_loss(
         self,
         z: torch.Tensor,
@@ -1354,6 +1420,7 @@ class WLContrastiveLoss(nn.Module):
         *,
         metric_prefix: str,
         dim_mask: torch.Tensor | None = None,
+        dim_scale: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, dict[str, float]]:
         metrics = {
             metric_prefix: 0.0,
@@ -1390,6 +1457,14 @@ class WLContrastiveLoss(nn.Module):
                     direction / direction_norm.clamp_min(1.0e-12),
                     torch.zeros_like(direction),
                 )
+            elif dim_scale is not None:
+                direction = direction * dim_scale.to(dtype=z.dtype, device=z.device).view(1, 1, -1)
+                direction_norm = torch.linalg.norm(direction, dim=-1, keepdim=True)
+                direction = torch.where(
+                    direction_norm > 1.0e-12,
+                    direction / direction_norm.clamp_min(1.0e-12),
+                    torch.zeros_like(direction),
+                )
             source_mask = (weights > 1.0e-12) & (target_radius > 1.0e-12)
             source_candidates = float(source_mask.sum().detach().cpu())
 
@@ -1405,6 +1480,8 @@ class WLContrastiveLoss(nn.Module):
                     noise = torch.zeros_like(direction)
                 if dim_mask is not None and dim_mask.any():
                     noise = noise * dim_mask.to(dtype=z.dtype, device=z.device).view(1, 1, -1)
+                elif dim_scale is not None:
+                    noise = noise * dim_scale.to(dtype=z.dtype, device=z.device).view(1, 1, -1)
                 delta = self.projected_negative_alpha * direction + noise
                 delta_norm = torch.linalg.norm(delta, dim=-1, keepdim=True).clamp_min(1.0e-12)
                 max_norm = target_radius.unsqueeze(-1)
@@ -1449,6 +1526,58 @@ class WLContrastiveLoss(nn.Module):
         metrics[f"{metric_prefix}_pairs"] = accepted_weight / float(self.negative_noise_samples)
         if candidate_count > 0.0:
             metrics[f"{metric_prefix}_accept_rate"] = accepted_count / candidate_count
+        return loss, metrics
+
+    def _balanced_hard_mixup_loss(
+        self,
+        z: torch.Tensor,
+        y: torch.Tensor,
+        neg_mask: torch.Tensor,
+        pair_weights: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        metrics = {
+            "balanced_hard_mixup": 0.0,
+            "balanced_hard_mixup_pairs": 0.0,
+            "balanced_hard_mixup_classes": 0.0,
+        }
+        weights = pair_weights.float().clamp(min=0.0) * neg_mask.float()
+        weights = weights.masked_fill(torch.eye(z.size(0), dtype=torch.bool, device=z.device), 0.0)
+        if weights.detach().sum().item() <= 1.0e-12 or self.balanced_mixup_alpha <= 0.0:
+            return zero, metrics
+
+        labels = y.view(-1).long()
+        classes = torch.unique(labels)
+        anchor = z[:, None, :]
+        selected_targets: list[torch.Tensor] = []
+        selected_weights: list[torch.Tensor] = []
+        active_classes = 0
+        for label in classes:
+            class_mask = labels == label
+            eligible = neg_mask & class_mask.view(1, -1)
+            eligible_weights = weights.masked_fill(~eligible, -1.0)
+            best_weight, best_idx = eligible_weights.max(dim=1)
+            active = best_weight > 1.0e-12
+            if not active.any():
+                continue
+            target = z[best_idx]
+            mixed = (1.0 - self.balanced_mixup_alpha) * z + self.balanced_mixup_alpha * target
+            if self.balanced_mixup_noise_std > 0.0:
+                mixed = mixed + torch.randn_like(mixed) * self.balanced_mixup_noise_std
+            selected_targets.append(F.normalize(mixed, dim=-1))
+            selected_weights.append(active.to(dtype=z.dtype))
+            active_classes += 1
+
+        if not selected_targets:
+            return zero, metrics
+        candidates = torch.stack(selected_targets, dim=1)
+        candidate_weights = torch.stack(selected_weights, dim=1)
+        cosine = (anchor * candidates).sum(dim=-1)
+        margin_violation = F.relu(cosine - self.hard_margin).pow(2)
+        loss = (candidate_weights * margin_violation).sum() / (candidate_weights.sum() + 1.0e-12)
+        metrics["balanced_hard_mixup"] = float(loss.detach().cpu())
+        metrics["balanced_hard_mixup_pairs"] = float(candidate_weights.sum().detach().cpu())
+        metrics["balanced_hard_mixup_classes"] = float(active_classes)
         return loss, metrics
 
     def _projected_hard_noise_loss(
@@ -1497,6 +1626,13 @@ class WLContrastiveLoss(nn.Module):
             "dimdrop_projected_noise_pairs": 0.0,
             "dimdrop_projected_noise_accept_rate": 0.0,
             "dimdrop_projected_dims": 0.0,
+            "adaptive_dim_projected_noise": 0.0,
+            "adaptive_dim_projected_noise_pairs": 0.0,
+            "adaptive_dim_projected_noise_accept_rate": 0.0,
+            "adaptive_dim_projected_dims": 0.0,
+            "balanced_hard_mixup": 0.0,
+            "balanced_hard_mixup_pairs": 0.0,
+            "balanced_hard_mixup_classes": 0.0,
         }
         if "random_noise" in self.negative_schemes and self.random_negative_weight > 0.0:
             loss, count = self._noise_margin_loss(z, neg_mask.float(), zero)
@@ -1528,6 +1664,14 @@ class WLContrastiveLoss(nn.Module):
             total = total + self.projected_negative_weight * loss
             metrics.update(projected_metrics)
 
+        if "balanced_hard_mixup" in self.negative_schemes and self.projected_negative_weight > 0.0:
+            weights = hard_pair_weights
+            if weights.detach().sum().item() <= 1.0e-12:
+                weights = neg_mask.float()
+            loss, mixup_metrics = self._balanced_hard_mixup_loss(z, y, neg_mask, weights, zero)
+            total = total + self.projected_negative_weight * loss
+            metrics.update(mixup_metrics)
+
         if "dimdrop_noise" in self.negative_schemes and self.dimdrop_negative_weight > 0.0:
             dim_mask = self._dimension_drop_mask(z, valid, pos_mask, zero)
             weights = hard_pair_weights
@@ -1556,6 +1700,24 @@ class WLContrastiveLoss(nn.Module):
             total = total + self.dimdrop_negative_weight * loss
             metrics.update(dim_projected_metrics)
             metrics["dimdrop_projected_dims"] = float(dim_mask.detach().sum().cpu())
+
+        if "adaptive_dim_projected_noise" in self.negative_schemes and self.dimdrop_negative_weight > 0.0:
+            dim_scale, important_mask = self._adaptive_dimension_scale(z, y, valid, pos_mask, zero)
+            weights = hard_pair_weights
+            if weights.detach().sum().item() <= 1.0e-12:
+                weights = neg_mask.float()
+            loss, adaptive_metrics = self._projected_filtered_noise_loss(
+                z,
+                y,
+                neg_mask,
+                weights,
+                zero,
+                metric_prefix="adaptive_dim_projected_noise",
+                dim_scale=dim_scale,
+            )
+            total = total + self.dimdrop_negative_weight * loss
+            metrics.update(adaptive_metrics)
+            metrics["adaptive_dim_projected_dims"] = float(important_mask.detach().sum().cpu())
         return total, metrics
 
     def _forward_learned(
@@ -2366,6 +2528,10 @@ def train_variant(
                 dimdrop_top_frac=getattr(args, "dimdrop_top_frac", 0.25),
                 dimdrop_loss_margin=getattr(args, "dimdrop_loss_margin", 0.02),
                 independent_noise_multiplier=getattr(args, "independent_noise_multiplier", 3.0),
+                adaptive_important_noise_multiplier=getattr(args, "adaptive_important_noise_multiplier", 2.0),
+                adaptive_unimportant_noise_multiplier=getattr(args, "adaptive_unimportant_noise_multiplier", 0.25),
+                balanced_mixup_alpha=getattr(args, "balanced_mixup_alpha", 0.2),
+                balanced_mixup_noise_std=getattr(args, "balanced_mixup_noise_std", 0.0),
             ).to(device)
             optimizer_params = list(model.parameters()) + list(contrastive_loss.parameters())
         else:
@@ -3115,6 +3281,8 @@ def parse_args():
             "projected_hard_noise",
             "filtered_random_noise",
             "dimdrop_projected_noise",
+            "adaptive_dim_projected_noise",
+            "balanced_hard_mixup",
         ],
         default=[],
         help="Synthetic negative-pair augmentations added to WLCL training.",
@@ -3132,6 +3300,10 @@ def parse_args():
     parser.add_argument("--dimdrop-top-frac", type=float, default=0.25)
     parser.add_argument("--dimdrop-loss-margin", type=float, default=0.02)
     parser.add_argument("--independent-noise-multiplier", type=float, default=3.0)
+    parser.add_argument("--adaptive-important-noise-multiplier", type=float, default=2.0)
+    parser.add_argument("--adaptive-unimportant-noise-multiplier", type=float, default=0.25)
+    parser.add_argument("--balanced-mixup-alpha", type=float, default=0.2)
+    parser.add_argument("--balanced-mixup-noise-std", type=float, default=0.0)
     parser.add_argument("--save-models", action="store_true")
     parser.add_argument("--no-figure4", action="store_true")
     parser.add_argument("--no-cuda", action="store_true")

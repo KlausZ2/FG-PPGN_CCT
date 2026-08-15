@@ -21,7 +21,14 @@ if not MISSING_TORCH_DEPS:
     from train_gin_gine_wl_node_labels import WLContrastiveLoss  # noqa: E402
 
 
-def make_loss(scheme: str = "projected_hard_noise") -> WLContrastiveLoss:
+def make_loss(scheme: str = "projected_hard_noise", **kwargs) -> WLContrastiveLoss:
+    options = dict(
+        negative_noise_std=0.0,
+        projected_negative_alpha=0.1,
+        projected_negative_beta=0.25,
+        dimdrop_top_frac=1.0,
+    )
+    options.update(kwargs)
     return WLContrastiveLoss(
         kernels=torch.ones(1, 4, 4),
         class_scalers=torch.ones(2, 1),
@@ -38,13 +45,17 @@ def make_loss(scheme: str = "projected_hard_noise") -> WLContrastiveLoss:
         hard_margin=0.0,
         hard_margin_weight=0.0,
         negative_schemes=[scheme],
-        negative_noise_std=0.0,
+        negative_noise_std=options["negative_noise_std"],
         negative_noise_samples=1,
         projected_negative_weight=1.0,
-        projected_negative_alpha=0.1,
-        projected_negative_beta=0.25,
+        projected_negative_alpha=options["projected_negative_alpha"],
+        projected_negative_beta=options["projected_negative_beta"],
         projected_negative_semantic_margin=0.0,
-        dimdrop_top_frac=1.0,
+        dimdrop_top_frac=options["dimdrop_top_frac"],
+        adaptive_important_noise_multiplier=options.get("adaptive_important_noise_multiplier", 2.0),
+        adaptive_unimportant_noise_multiplier=options.get("adaptive_unimportant_noise_multiplier", 0.25),
+        balanced_mixup_alpha=options.get("balanced_mixup_alpha", 0.2),
+        balanced_mixup_noise_std=options.get("balanced_mixup_noise_std", 0.0),
     )
 
 
@@ -122,6 +133,39 @@ def test_dimdrop_projected_noise_forward_reports_metrics() -> None:
     assert metrics["dimdrop_projected_noise_pairs"] > 0.0
     assert metrics["dimdrop_projected_noise_accept_rate"] > 0.0
     assert metrics["dimdrop_projected_dims"] > 0.0
+    total.backward()
+    assert raw.grad is not None
+    assert torch.isfinite(raw.grad).all()
+
+
+def test_adaptive_dim_projected_noise_forward_reports_metrics() -> None:
+    raw, z = make_embeddings()
+    y = torch.tensor([0, 0, 1, 1])
+    matrix_id = torch.arange(4)
+    loss_fn = make_loss("adaptive_dim_projected_noise", dimdrop_top_frac=0.5)
+
+    total, metrics = loss_fn(z, y, matrix_id)
+
+    assert torch.isfinite(total)
+    assert metrics["adaptive_dim_projected_noise_pairs"] > 0.0
+    assert metrics["adaptive_dim_projected_noise_accept_rate"] > 0.0
+    assert metrics["adaptive_dim_projected_dims"] > 0.0
+    total.backward()
+    assert raw.grad is not None
+    assert torch.isfinite(raw.grad).all()
+
+
+def test_balanced_hard_mixup_forward_reports_metrics() -> None:
+    raw, z = make_embeddings()
+    y = torch.tensor([0, 0, 1, 1])
+    matrix_id = torch.arange(4)
+    loss_fn = make_loss("balanced_hard_mixup", balanced_mixup_alpha=0.2)
+
+    total, metrics = loss_fn(z, y, matrix_id)
+
+    assert torch.isfinite(total)
+    assert metrics["balanced_hard_mixup_pairs"] > 0.0
+    assert metrics["balanced_hard_mixup_classes"] > 0.0
     total.backward()
     assert raw.grad is not None
     assert torch.isfinite(raw.grad).all()

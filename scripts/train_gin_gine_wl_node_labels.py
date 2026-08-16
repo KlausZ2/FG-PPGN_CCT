@@ -1224,6 +1224,10 @@ class WLContrastiveLoss(nn.Module):
         balanced_mixup_alpha: float = 0.2,
         balanced_mixup_noise_std: float = 0.0,
         ambiguous_negative_suppression: float = 0.5,
+        reliable_negative_power: float = 1.0,
+        reliable_negative_floor: float = 0.05,
+        reliable_prototype_weight: float = 0.5,
+        reliable_uniformity_weight: float = 1.0,
     ) -> None:
         super().__init__()
         self.register_buffer("kernels", kernels.float())
@@ -1263,6 +1267,10 @@ class WLContrastiveLoss(nn.Module):
         self.balanced_mixup_alpha = min(0.499999, max(0.0, float(balanced_mixup_alpha)))
         self.balanced_mixup_noise_std = max(0.0, float(balanced_mixup_noise_std))
         self.ambiguous_negative_suppression = min(1.0, max(0.0, float(ambiguous_negative_suppression)))
+        self.reliable_negative_power = max(0.0, float(reliable_negative_power))
+        self.reliable_negative_floor = min(1.0, max(0.0, float(reliable_negative_floor)))
+        self.reliable_prototype_weight = max(0.0, float(reliable_prototype_weight))
+        self.reliable_uniformity_weight = max(0.0, float(reliable_uniformity_weight))
         self.affinity_mlp: nn.Module | None = None
         if affinity_mode == "learned":
             if self.pair_features is None:
@@ -1629,6 +1637,52 @@ class WLContrastiveLoss(nn.Module):
         metrics["negative_uniformity_pairs"] = float(values.numel())
         return loss, metrics
 
+    def _weighted_negative_uniformity_loss(
+        self,
+        z: torch.Tensor,
+        neg_mask: torch.Tensor,
+        reliability_weights: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        metrics = {
+            "reliable_negative_uniformity": 0.0,
+            "reliable_negative_uniformity_pairs": 0.0,
+            "reliable_negative_weight_mean": 0.0,
+        }
+        weights = reliability_weights.to(dtype=z.dtype).clamp(min=0.0) * neg_mask.float()
+        weights = weights.masked_fill(torch.eye(z.size(0), dtype=torch.bool, device=z.device), 0.0)
+        active = weights > 1.0e-12
+        if not active.any():
+            return zero, metrics
+        cosine = z @ z.t()
+        values = cosine[active]
+        active_weights = weights[active]
+        logits = values / self.tau + torch.log(active_weights.clamp_min(1.0e-12))
+        loss = torch.logsumexp(logits, dim=0) - torch.log(active_weights.sum().clamp_min(1.0e-12))
+        metrics["reliable_negative_uniformity"] = float(loss.detach().cpu())
+        metrics["reliable_negative_uniformity_pairs"] = float(active_weights.detach().sum().cpu())
+        metrics["reliable_negative_weight_mean"] = float(active_weights.detach().mean().cpu())
+        return loss, metrics
+
+    def _reliable_negative_separation_loss(
+        self,
+        z: torch.Tensor,
+        y: torch.Tensor,
+        neg_mask: torch.Tensor,
+        reliability_weights: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        proto_loss, proto_metrics = self._prototype_margin_loss(z, y, zero)
+        uniform_loss, uniform_metrics = self._weighted_negative_uniformity_loss(z, neg_mask, reliability_weights, zero)
+        loss = self.reliable_prototype_weight * proto_loss + self.reliable_uniformity_weight * uniform_loss
+        metrics = {
+            "reliable_negative_separation": float(loss.detach().cpu()),
+            "reliable_negative_separation_pairs": uniform_metrics["reliable_negative_uniformity_pairs"],
+        }
+        metrics.update(proto_metrics)
+        metrics.update(uniform_metrics)
+        return loss, metrics
+
     def _projected_hard_noise_loss(
         self,
         z: torch.Tensor,
@@ -1654,6 +1708,7 @@ class WLContrastiveLoss(nn.Module):
         pos_mask: torch.Tensor,
         neg_mask: torch.Tensor,
         hard_weights: torch.Tensor,
+        reliability_weights: torch.Tensor,
         zero: torch.Tensor,
     ) -> tuple[torch.Tensor, dict[str, float]]:
         total = zero
@@ -1686,6 +1741,11 @@ class WLContrastiveLoss(nn.Module):
             "prototype_margin_pairs": 0.0,
             "negative_uniformity": 0.0,
             "negative_uniformity_pairs": 0.0,
+            "reliable_negative_separation": 0.0,
+            "reliable_negative_separation_pairs": 0.0,
+            "reliable_negative_uniformity": 0.0,
+            "reliable_negative_uniformity_pairs": 0.0,
+            "reliable_negative_weight_mean": 0.0,
         }
         if "random_noise" in self.negative_schemes and self.random_negative_weight > 0.0:
             loss, count = self._noise_margin_loss(z, neg_mask.float(), zero)
@@ -1734,6 +1794,11 @@ class WLContrastiveLoss(nn.Module):
             loss, uniform_metrics = self._negative_uniformity_loss(z, neg_mask, zero)
             total = total + self.projected_negative_weight * loss
             metrics.update(uniform_metrics)
+
+        if "reliable_negative_separation" in self.negative_schemes and self.projected_negative_weight > 0.0:
+            loss, reliable_metrics = self._reliable_negative_separation_loss(z, y, neg_mask, reliability_weights, zero)
+            total = total + self.projected_negative_weight * loss
+            metrics.update(reliable_metrics)
 
         if "dimdrop_noise" in self.negative_schemes and self.dimdrop_negative_weight > 0.0:
             dim_mask = self._dimension_drop_mask(z, valid, pos_mask, zero)
@@ -1847,6 +1912,7 @@ class WLContrastiveLoss(nn.Module):
             pos_mask,
             neg_mask,
             pair_affinity.detach() * neg_mask.float(),
+            (1.0 - pair_affinity.detach()).clamp(min=self.reliable_negative_floor).pow(self.reliable_negative_power),
             zero,
         )
         total = (
@@ -1931,6 +1997,7 @@ class WLContrastiveLoss(nn.Module):
         hard_den = zero
         hard_pair_count = 0.0
         hard_noise_weights = torch.zeros_like(cosine)
+        reliable_negative_weights = torch.zeros_like(cosine)
 
         for order_idx in range(batch_kernels.size(0)):
             scaler = anchor_scalers[:, order_idx].clamp(0.0, 1.0)
@@ -1944,6 +2011,13 @@ class WLContrastiveLoss(nn.Module):
             order_neg_mask = neg_mask & order_valid
 
             wl_pair = batch_kernels[order_idx].clamp(0.0, 1.0)
+            order_reliability = (1.0 - wl_pair.detach()).clamp(min=self.reliable_negative_floor)
+            if self.reliable_negative_power != 1.0:
+                order_reliability = order_reliability.pow(self.reliable_negative_power)
+            reliable_negative_weights = torch.maximum(
+                reliable_negative_weights,
+                order_reliability * order_neg_mask.float() * scaler.view(-1, 1),
+            )
             threshold = anchor_thresholds[:, order_idx].view(-1, 1).clamp(0.0, 1.0)
             denom = torch.clamp(1.0 - threshold, min=1.0e-6)
             hard_strength = torch.zeros_like(wl_pair)
@@ -1982,6 +2056,7 @@ class WLContrastiveLoss(nn.Module):
             pos_mask,
             neg_mask,
             hard_noise_weights,
+            reliable_negative_weights,
             zero,
         )
 
@@ -2600,6 +2675,10 @@ def train_variant(
                 balanced_mixup_alpha=getattr(args, "balanced_mixup_alpha", 0.2),
                 balanced_mixup_noise_std=getattr(args, "balanced_mixup_noise_std", 0.0),
                 ambiguous_negative_suppression=getattr(args, "ambiguous_negative_suppression", 0.5),
+                reliable_negative_power=getattr(args, "reliable_negative_power", 1.0),
+                reliable_negative_floor=getattr(args, "reliable_negative_floor", 0.05),
+                reliable_prototype_weight=getattr(args, "reliable_prototype_weight", 0.5),
+                reliable_uniformity_weight=getattr(args, "reliable_uniformity_weight", 1.0),
             ).to(device)
             optimizer_params = list(model.parameters()) + list(contrastive_loss.parameters())
         else:
@@ -3354,6 +3433,7 @@ def parse_args():
             "prototype_margin",
             "ambiguous_hard_filter",
             "negative_uniformity",
+            "reliable_negative_separation",
         ],
         default=[],
         help="Synthetic negative-pair augmentations added to WLCL training.",
@@ -3376,6 +3456,10 @@ def parse_args():
     parser.add_argument("--balanced-mixup-alpha", type=float, default=0.2)
     parser.add_argument("--balanced-mixup-noise-std", type=float, default=0.0)
     parser.add_argument("--ambiguous-negative-suppression", type=float, default=0.5)
+    parser.add_argument("--reliable-negative-power", type=float, default=1.0)
+    parser.add_argument("--reliable-negative-floor", type=float, default=0.05)
+    parser.add_argument("--reliable-prototype-weight", type=float, default=0.5)
+    parser.add_argument("--reliable-uniformity-weight", type=float, default=1.0)
     parser.add_argument("--save-models", action="store_true")
     parser.add_argument("--no-figure4", action="store_true")
     parser.add_argument("--no-cuda", action="store_true")

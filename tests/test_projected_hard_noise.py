@@ -56,6 +56,10 @@ def make_loss(scheme: str = "projected_hard_noise", **kwargs) -> WLContrastiveLo
         adaptive_unimportant_noise_multiplier=options.get("adaptive_unimportant_noise_multiplier", 0.25),
         balanced_mixup_alpha=options.get("balanced_mixup_alpha", 0.2),
         balanced_mixup_noise_std=options.get("balanced_mixup_noise_std", 0.0),
+        reliable_negative_power=options.get("reliable_negative_power", 1.0),
+        reliable_negative_floor=options.get("reliable_negative_floor", 0.05),
+        reliable_prototype_weight=options.get("reliable_prototype_weight", 0.5),
+        reliable_uniformity_weight=options.get("reliable_uniformity_weight", 1.0),
     )
 
 
@@ -196,6 +200,28 @@ def test_negative_uniformity_forward_reports_metrics() -> None:
 
     assert torch.isfinite(total)
     assert metrics["negative_uniformity_pairs"] > 0.0
+    total.backward()
+    assert raw.grad is not None
+    assert torch.isfinite(raw.grad).all()
+
+
+def test_reliable_negative_separation_forward_reports_metrics() -> None:
+    raw, z = make_embeddings()
+    y = torch.tensor([0, 0, 1, 1])
+    matrix_id = torch.arange(4)
+    loss_fn = make_loss(
+        "reliable_negative_separation",
+        reliable_negative_power=1.0,
+        reliable_negative_floor=0.05,
+        reliable_prototype_weight=0.5,
+        reliable_uniformity_weight=1.0,
+    )
+
+    total, metrics = loss_fn(z, y, matrix_id)
+
+    assert torch.isfinite(total)
+    assert metrics["reliable_negative_separation_pairs"] > 0.0
+    assert metrics["reliable_negative_weight_mean"] > 0.0
     total.backward()
     assert raw.grad is not None
     assert torch.isfinite(raw.grad).all()

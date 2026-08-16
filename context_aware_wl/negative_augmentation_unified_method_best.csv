@@ -1,0 +1,8 @@
+dataset,previous_context_gnn_mean,previous_context_gnn_std,unified_method,run,model,fusion,test_acc_mean,test_acc_std,delta_vs_previous,hyperparams
+MUTAG,0.8718,0.0673,prototype_margin+negative_uniformity,negaug_v3_refine_proto_uniform_combo_all_20260816,dgcnn,ca_sep,0.8451,0.0698,-0.0267,projected_negative_weight=0.0015
+PTC_MR,0.6394,0.0758,prototype_margin+negative_uniformity,negaug_v4_refine_ptc_proto_uniform_w001_20260816,dgcnn,ca_sep,0.6511,0.0267,0.0117,projected_negative_weight=0.001
+ENZYMES,0.4250,0.0450,prototype_margin+negative_uniformity,negaug_v3_refine_proto_uniform_combo_all_20260816,dgcnn,ca_learned,0.4350,0.0343,0.0100,projected_negative_weight=0.0015
+IMDB-BINARY,0.7530,0.0424,prototype_margin+negative_uniformity,negaug_v3_refine_proto_uniform_combo_all_20260816,gcn,ca_learned,0.7330,0.0301,-0.0200,projected_negative_weight=0.0015
+BZR,0.8642,0.0351,prototype_margin+negative_uniformity,negaug_v3_refine_proto_uniform_combo_all_20260816,gine,ca_sep,0.8667,0.0275,0.0025,projected_negative_weight=0.0015
+COX2,0.8160,0.0352,prototype_margin+negative_uniformity,negaug_v3_refine_proto_uniform_combo_all_20260816,gcn,ca_learned,0.8204,0.0451,0.0044,projected_negative_weight=0.0015
+DHFR,0.7963,0.0285,prototype_margin+negative_uniformity,negaug_v3_refine_proto_uniform_combo_all_20260816,gin,ca_sep,0.7975,0.0447,0.0012,projected_negative_weight=0.0015

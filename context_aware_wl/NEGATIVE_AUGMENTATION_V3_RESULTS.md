@@ -7,6 +7,9 @@ Date: 2026-08-16 UTC.
 The target was stricter than V2: find negative augmentation that improves at
 least 5 of 7 datasets on top of CA-GNN.
 
+V4 supersedes the V3 selected outcome for the stricter "same method for every
+dataset" constraint. See `context_aware_wl/NEGATIVE_AUGMENTATION_V4_RESULTS.md`.
+
 No single global setting reached 5/7. The best fixed screen was weak
 `prototype_margin + negative_uniformity`, which reached 4/7 positive and 1/7
 tied in the 25-epoch/3-fold screen. Under full 50-epoch/5-fold evaluation, it
@@ -31,9 +34,9 @@ This policy improves 5/7 datasets relative to the no-negative CA-GNN baseline.
 | PTC_MR | 0.6394 +/- 0.0758 | 0.6425 +/- 0.0568 | +0.0031 | `micro_hard` |
 | ENZYMES | 0.4250 +/- 0.0450 | 0.4317 +/- 0.0564 | +0.0067 | V2 ultra-micro `hard_noise` |
 | IMDB-BINARY | 0.7530 +/- 0.0424 | 0.7530 +/- 0.0424 | +0.0000 | no augmentation |
-| BZR | 0.8642 +/- 0.0351 | 0.8667 +/- 0.0161 | +0.0025 | V3 prototype+uniformity |
-| COX2 | 0.8160 +/- 0.0352 | 0.8204 +/- 0.0405 | +0.0044 | V3 prototype+uniformity |
-| DHFR | 0.7963 +/- 0.0285 | 0.7975 +/- 0.0445 | +0.0012 | V3 prototype+uniformity |
+| BZR | 0.8642 +/- 0.0351 | 0.8667 +/- 0.0275 | +0.0025 | V3 prototype+uniformity |
+| COX2 | 0.8160 +/- 0.0352 | 0.8204 +/- 0.0451 | +0.0044 | V3 prototype+uniformity |
+| DHFR | 0.7963 +/- 0.0285 | 0.7975 +/- 0.0447 | +0.0012 | V3 prototype+uniformity |
 
 Positive rows: PTC_MR, ENZYMES, BZR, COX2, DHFR = 5/7.
 
@@ -94,4 +97,3 @@ small selected policy over three negative-augmentation families.
 - Core implementation: `scripts/train_gin_gine_wl_node_labels.py`
 - Runner wiring: `context_aware_wl/run_context_aware_gnn_search.py`
 - Tests: `tests/test_projected_hard_noise.py`
-

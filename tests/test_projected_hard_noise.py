@@ -352,3 +352,22 @@ def test_safe_negative_uniformity_forward_reports_metrics() -> None:
     total.backward()
     assert raw.grad is not None
     assert torch.isfinite(raw.grad).all()
+
+
+def test_ranked_negative_margin_forward_reports_metrics() -> None:
+    raw, z = make_embeddings()
+    y = torch.tensor([0, 0, 1, 1])
+    matrix_id = torch.arange(4)
+    loss_fn = make_loss(
+        "ranked_negative_margin",
+        reliable_negative_power=1.0,
+        reliable_negative_floor=0.05,
+    )
+
+    total, metrics = loss_fn(z, y, matrix_id)
+
+    assert torch.isfinite(total)
+    assert metrics["ranked_negative_margin_pairs"] > 0.0
+    total.backward()
+    assert raw.grad is not None
+    assert torch.isfinite(raw.grad).all()

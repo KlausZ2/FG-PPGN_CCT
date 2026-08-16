@@ -1826,6 +1826,43 @@ class WLContrastiveLoss(nn.Module):
         }
         return loss, metrics
 
+    def _ranked_negative_margin_loss(
+        self,
+        z: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+        reliability_weights: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        metrics = {
+            "ranked_negative_margin": 0.0,
+            "ranked_negative_margin_pairs": 0.0,
+        }
+        weights = reliability_weights.to(dtype=z.dtype).clamp(min=0.0) * neg_mask.float()
+        weights = weights.masked_fill(torch.eye(z.size(0), dtype=torch.bool, device=z.device), 0.0)
+        active = weights > 1.0e-12
+        if not active.any() or not pos_mask.any():
+            return zero, metrics
+
+        cosine = z @ z.t()
+        pos_weights = pos_mask.float()
+        pos_count = pos_weights.sum(dim=1)
+        usable = pos_count > 1.0e-12
+        if not usable.any():
+            return zero, metrics
+        pos_center = (cosine * pos_weights).sum(dim=1) / pos_count.clamp_min(1.0e-12)
+        boundary = (pos_center - self.hard_margin).view(-1, 1)
+        violation = F.relu(cosine - boundary).pow(2)
+        row_mask = usable.view(-1, 1)
+        weights = weights * row_mask.float()
+        denom = weights.sum()
+        if denom.detach().item() <= 1.0e-12:
+            return zero, metrics
+        loss = (weights * violation).sum() / (denom + 1.0e-12)
+        metrics["ranked_negative_margin"] = float(loss.detach().cpu())
+        metrics["ranked_negative_margin_pairs"] = float(denom.detach().cpu())
+        return loss, metrics
+
     def _mochi_hard_mixup_loss(
         self,
         z: torch.Tensor,
@@ -1957,6 +1994,8 @@ class WLContrastiveLoss(nn.Module):
             "safe_negative_uniformity": 0.0,
             "safe_negative_uniformity_pairs": 0.0,
             "safe_negative_weight_mean": 0.0,
+            "ranked_negative_margin": 0.0,
+            "ranked_negative_margin_pairs": 0.0,
             "mochi_hard_mixup": 0.0,
             "mochi_hard_mixup_pairs": 0.0,
         }
@@ -2048,6 +2087,17 @@ class WLContrastiveLoss(nn.Module):
             loss, safe_metrics = self._safe_negative_uniformity_loss(z, y, neg_mask, reliability_weights, zero)
             total = total + self.projected_negative_weight * loss
             metrics.update(safe_metrics)
+
+        if "ranked_negative_margin" in self.negative_schemes and self.projected_negative_weight > 0.0:
+            loss, ranked_metrics = self._ranked_negative_margin_loss(
+                z,
+                pos_mask,
+                neg_mask,
+                reliability_weights,
+                zero,
+            )
+            total = total + self.projected_negative_weight * loss
+            metrics.update(ranked_metrics)
 
         if "mochi_hard_mixup" in self.negative_schemes and self.projected_negative_weight > 0.0:
             weights = torch.maximum(hard_pair_weights, reliability_weights.detach() * neg_mask.float())
@@ -3706,6 +3756,7 @@ def parse_args():
             "debiased_negative_uniformity",
             "prototype_reliable_uniformity",
             "safe_negative_uniformity",
+            "ranked_negative_margin",
             "mochi_hard_mixup",
         ],
         default=[],

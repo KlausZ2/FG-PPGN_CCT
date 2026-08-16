@@ -1285,6 +1285,7 @@ def parse_args() -> argparse.Namespace:
             "debiased_negative_uniformity",
             "prototype_reliable_uniformity",
             "safe_negative_uniformity",
+            "ranked_negative_margin",
             "mochi_hard_mixup",
         ],
         default=[],

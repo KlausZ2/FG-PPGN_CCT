@@ -236,3 +236,78 @@ finding is that adaptive dimension-aware noise can produce large gains on one
 seed only when important dimensions are protected, but the effect is not stable
 across seeds. The next search should focus on reducing COX2/DHFR damage without
 losing the ENZYMES/BZR gains from the `w=0.0018` mixed setting.
+
+## V7 Ranked Negative Margin
+
+Added `ranked_negative_margin`, a conservative loss inspired by graph
+contrastive work that avoids blindly pushing every cross-label pair apart. For
+each anchor, the loss computes the batch same-class positive similarity center
+and only penalizes reliable negative pairs whose cosine exceeds that dynamic
+positive boundary. The intended behavior is to keep useful negative pressure
+while reducing damage from false negatives and boundary samples.
+
+Best seed-20260816 screen:
+
+| Variant | Positive | Mean Delta | Gain Sum | Loss Sum | Outcome |
+|---|---:|---:|---:|---:|---|
+| ranked only, w=0.002, margin=0.02 | 3/7 | +0.0008 | +0.0311 | +0.0256 | fail |
+| prototype + ranked, w=0.002, margin=0.02 | 6/7 | +0.0118 | +0.1050 | +0.0224 | pass screen |
+| prototype + ranked + adaptive, w=0.002, margin=0.02 | 5/7 | +0.0084 | +0.0813 | +0.0227 | fail: mean too low |
+
+The screened winner was validated on seeds 20260816-20260819:
+
+| Dataset | Mean Delta |
+|---|---:|
+| MUTAG | +0.0053 |
+| PTC_MR | +0.0072 |
+| ENZYMES | +0.0146 |
+| IMDB-BINARY | +0.0028 |
+| BZR | +0.0135 |
+| COX2 | -0.0027 |
+| DHFR | -0.0072 |
+
+Summary: 5/7 positive, gain sum +0.0434, loss sum +0.0099, mean delta
++0.0048. It improves COX2 over the earlier mixed baseline but still misses the
++1% mean-delta requirement and hurts DHFR.
+
+Stress-screening margin=0 on seed 20260818 did not solve the issue:
+
+| Variant | Positive | Mean Delta | Gain Sum | Loss Sum | Outcome |
+|---|---:|---:|---:|---:|---|
+| prototype + ranked, w=0.001, margin=0 | 4/7 | +0.0027 | +0.0450 | +0.0258 | fail |
+| prototype + ranked, w=0.0015, margin=0 | 5/7 | +0.0020 | +0.0555 | +0.0413 | fail |
+| prototype + ranked, w=0.0025, margin=0 | 3/7 | +0.0001 | +0.0437 | +0.0429 | fail |
+
+## V7 Prototype-Only Stress Screen
+
+To check whether instance-level negative pressure was the main source of
+COX2/DHFR damage, tested prototype-only negative augmentation on the hardest
+seed 20260819, then completed four seeds for the most stable setting.
+
+Four-seed aggregate for `prototype_margin`, `projected_negative_weight=0.003`,
+`hard_margin=0.02`:
+
+| Dataset | Mean Delta |
+|---|---:|
+| MUTAG | +0.0053 |
+| PTC_MR | +0.0207 |
+| ENZYMES | +0.0038 |
+| IMDB-BINARY | +0.0043 |
+| BZR | +0.0037 |
+| COX2 | -0.0032 |
+| DHFR | -0.0010 |
+
+Summary: 5/7 positive, gain sum +0.0377, loss sum +0.0042, mean delta
++0.0048. This is safer than ranked/uniformity variants but too weak to reach
+the +1% threshold.
+
+### V7 Conclusion
+
+The current four-seed candidate pool has an oracle upper bound of 7/7 positive
+and mean delta +0.0107 if one selects among completed variants per dataset.
+However, validation-based selection does not recover that oracle because COX2
+and DHFR validation deltas are weakly correlated with paired test deltas.
+Therefore the next method search should not rely on a larger hyperparameter
+pool alone. It should add a non-dataset-aware stability mechanism that directly
+limits per-class or per-anchor negative pressure, especially for small molecular
+datasets where cross-label structural overlap appears to be high.

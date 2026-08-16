@@ -1110,6 +1110,8 @@ def worker_command(args: argparse.Namespace, dataset_name: str, out_root: Path) 
         str(args.reliable_prototype_weight),
         "--reliable-uniformity-weight",
         str(args.reliable_uniformity_weight),
+        "--reliable-prototype-temperature",
+        str(args.reliable_prototype_temperature),
         "--negative-weight-warmup-epochs",
         str(args.negative_weight_warmup_epochs),
         "--negative-weight-start-scale",
@@ -1281,6 +1283,9 @@ def parse_args() -> argparse.Namespace:
             "supervised_supcon",
             "reliable_negative_separation",
             "debiased_negative_uniformity",
+            "prototype_reliable_uniformity",
+            "safe_negative_uniformity",
+            "mochi_hard_mixup",
         ],
         default=[],
     )
@@ -1306,6 +1311,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--reliable-negative-floor", type=float, default=0.05)
     parser.add_argument("--reliable-prototype-weight", type=float, default=0.5)
     parser.add_argument("--reliable-uniformity-weight", type=float, default=1.0)
+    parser.add_argument("--reliable-prototype-temperature", type=float, default=0.2)
     parser.add_argument("--negative-weight-warmup-epochs", type=int, default=0)
     parser.add_argument("--negative-weight-start-scale", type=float, default=1.0)
     parser.add_argument("--affinity-hidden-dim", type=int, default=32)

@@ -149,3 +149,90 @@ Next promising directions:
 - lower prototype/uniformity pressure only for datasets whose validation
   curves indicate majority-class collapse;
 - paired multi-seed selection instead of single historical baseline comparison.
+
+## V6 Extended Search: Paper-Inspired True-Negative Weighting and Adaptive Dimensions
+
+Motivation and sources considered:
+
+- ProGCL-style true-negative weighting: avoid treating likely false negatives
+  as hard negatives by estimating whether a cross-label pair is reliable.
+- MoCHi-style hard negative mixing: synthesize harder negatives in embedding
+  space from already hard negative samples.
+- The earlier adaptive-dimension idea was revised according to the note that
+  important dimensions should not be noised aggressively. The V6 setting uses
+  low noise on important dimensions and higher noise on unimportant dimensions.
+
+Implemented new schemes:
+
+- `prototype_reliable_uniformity`: negative-uniformity weights combine WL
+  reliability with class-prototype confidence.
+- `mochi_hard_mixup`: mixes the two strongest reliable negative targets per
+  anchor in representation space.
+- `safe_negative_uniformity`: uses the product of WL reliability and prototype
+  reliability, so both structure and prototype confidence must agree.
+
+Strict criterion for this phase:
+
+- at least 5/7 datasets have positive mean delta;
+- gain sum is larger than loss sum;
+- mean delta over the 7 datasets is greater than +0.0100;
+- no dataset-aware method changes; per-dataset hyperparameter selection was
+  analyzed separately, but the strongest candidates below use one shared
+  method and one shared hyperparameter set across all datasets.
+
+### New Method Screens
+
+All rows compare against paired no-negative CA-GNN with the same seed.
+
+| Variant | Seeds | Positive | Mean Delta | Gain Sum | Loss Sum | Outcome |
+|---|---:|---:|---:|---:|---:|---|
+| prototype-reliable + MoCHi, w=0.0012 | 3 | 5/7 | +0.0049 | +0.0390 | +0.0047 | fail: mean too low |
+| prototype-reliable + MoCHi, w=0.0015 | 3 | 4/7 | +0.0041 | +0.0364 | +0.0078 | fail |
+| safe uniformity + MoCHi, w=0.0015 | 1 | 4/7 | +0.0087 | +0.0813 | +0.0207 | fail screen |
+| adaptive-dim safe, w=0.002 | 4 | 5/7 | +0.0057 | +0.0498 | +0.0096 | fail: mean too low |
+| mixed + adaptive-dim combo, w=0.002 | 4 | 5/7 | +0.0025 | +0.0280 | +0.0108 | fail: mean too low |
+
+The best single seed screen was `adaptive-dim safe, w=0.002` on seed 20260816:
+7/7 positive, mean delta +0.0197, no loss. This did not generalize to
+seed 20260819, where the same setting had 1/7 positive and mean delta -0.0059.
+
+### Existing Method Refinement
+
+The strongest existing-family setting remains:
+
+```text
+negative_schemes = prototype_margin negative_uniformity ambiguous_hard_filter hard_noise
+projected_negative_weight = 0.0018
+negative_noise_std = 0.001
+negative_noise_max_ratio = 0.05
+hard_negative_noise_weight = 0.001
+ambiguous_negative_suppression = 0.3
+```
+
+Four-seed paired aggregate:
+
+| Dataset | No-Neg CA-GNN | NegAug | Delta |
+|---|---:|---:|---:|
+| MUTAG | 0.8326 | 0.8431 | +0.0105 |
+| PTC_MR | 0.5871 | 0.5925 | +0.0054 |
+| ENZYMES | 0.4313 | 0.4492 | +0.0179 |
+| IMDB-BINARY | 0.7335 | 0.7355 | +0.0020 |
+| BZR | 0.8413 | 0.8611 | +0.0198 |
+| COX2 | 0.8035 | 0.7895 | -0.0140 |
+| DHFR | 0.7900 | 0.7870 | -0.0030 |
+
+Summary: 5/7 positive, gain sum +0.0555, loss sum +0.0170, mean delta
++0.0055. It is stable by positive-count and gain/loss, but fails the +1%
+mean-delta constraint.
+
+The earlier three-seed aggregate for the same setting was 6/7 positive with
+mean delta +0.0099, but adding seed 20260819 reduced the estimate. This is why
+the method is not accepted as final.
+
+### Current Conclusion
+
+No attempted V6 method satisfies all constraints yet. The most informative
+finding is that adaptive dimension-aware noise can produce large gains on one
+seed only when important dimensions are protected, but the effect is not stable
+across seeds. The next search should focus on reducing COX2/DHFR damage without
+losing the ENZYMES/BZR gains from the `w=0.0018` mixed setting.

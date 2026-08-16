@@ -311,3 +311,62 @@ Therefore the next method search should not rely on a larger hyperparameter
 pool alone. It should add a non-dataset-aware stability mechanism that directly
 limits per-class or per-anchor negative pressure, especially for small molecular
 datasets where cross-label structural overlap appears to be high.
+
+## V8 Anchor-Gated Ranking and Compact Prototypes
+
+Added `gated_ranked_negative_margin`, a per-anchor version of ranked negative
+margin. It computes each anchor's positive center and reliable negative center,
+uses their gap as a confidence gate, and caps each anchor's negative loss by
+`negative_anchor_budget`. This was intended to prevent a few uncertain anchors
+from dominating the negative loss on COX2/DHFR.
+
+Seed-20260816 budget screen, all using `prototype_margin +
+gated_ranked_negative_margin`, `projected_negative_weight=0.002`,
+`hard_margin=0.02`, and `anchor_gate_temperature=0.1`:
+
+| Budget | Positive | Mean Delta | Gain Sum | Loss Sum | Outcome |
+|---:|---:|---:|---:|---:|---|
+| 0.02 | 5/7 | +0.0094 | +0.0836 | +0.0175 | close screen |
+| 0.05 | 5/7 | +0.0040 | +0.0407 | +0.0126 | fail |
+| 0.10 | 5/7 | +0.0040 | +0.0398 | +0.0120 | fail |
+
+The best budget 0.02 was validated on seeds 20260816-20260819:
+
+| Dataset | Mean Delta |
+|---|---:|
+| MUTAG | +0.0052 |
+| PTC_MR | +0.0131 |
+| ENZYMES | -0.0062 |
+| IMDB-BINARY | +0.0055 |
+| BZR | +0.0135 |
+| COX2 | +0.0032 |
+| DHFR | -0.0102 |
+
+Summary: 5/7 positive, gain sum +0.0406, loss sum +0.0165, mean delta
++0.0034. The gate helped COX2 become positive on average, but it still hurt
+ENZYMES/DHFR and did not reach the +1% mean-delta requirement.
+
+Also added `compact_prototype_margin`, which pulls samples toward their class
+prototype and applies only a prototype-level inter-class margin. It avoids
+instance-level negative-pair pressure.
+
+Seed-20260816 compact prototype screen:
+
+| Weight | Positive | Mean Delta | Gain Sum | Loss Sum | Outcome |
+|---:|---:|---:|---:|---:|---|
+| 0.0015 | 4/7 | +0.0060 | +0.0732 | +0.0315 | fail |
+| 0.003 | 3/7 | -0.0006 | +0.0212 | +0.0256 | fail |
+| 0.005 | 2/7 | -0.0076 | +0.0183 | +0.0713 | fail |
+
+Compact prototypes protected COX2/DHFR in the lightest setting, but caused a
+large ENZYMES drop and did not meet the positive-count requirement. This branch
+was not expanded beyond the screen.
+
+### V8 Conclusion
+
+Per-anchor gating and prototype compactness confirm that limiting instance-level
+negative pressure can protect COX2, but the lost ENZYMES/DHFR accuracy offsets
+the gain. The next plausible direction is not more global weight sweeps; it is a
+loss that preserves ENZYMES/BZR's uniformity gains while applying a class- or
+anchor-level stop condition only when negative pressure starts conflicting with
+positive compactness.

@@ -190,6 +190,26 @@ def test_prototype_margin_forward_reports_metrics() -> None:
     assert torch.isfinite(raw.grad).all()
 
 
+def test_compact_prototype_margin_forward_reports_metrics() -> None:
+    raw, z = make_embeddings()
+    y = torch.tensor([0, 0, 1, 1])
+    matrix_id = torch.arange(4)
+    loss_fn = make_loss(
+        "compact_prototype_margin",
+        reliable_prototype_weight=0.5,
+        reliable_uniformity_weight=1.0,
+    )
+
+    total, metrics = loss_fn(z, y, matrix_id)
+
+    assert torch.isfinite(total)
+    assert metrics["compact_prototype_pairs"] > 0.0
+    assert metrics["compact_prototype_compactness"] >= 0.0
+    total.backward()
+    assert raw.grad is not None
+    assert torch.isfinite(raw.grad).all()
+
+
 def test_prototype_nce_forward_reports_metrics() -> None:
     raw, z = make_embeddings()
     y = torch.tensor([0, 0, 1, 1])
@@ -368,6 +388,28 @@ def test_ranked_negative_margin_forward_reports_metrics() -> None:
 
     assert torch.isfinite(total)
     assert metrics["ranked_negative_margin_pairs"] > 0.0
+    total.backward()
+    assert raw.grad is not None
+    assert torch.isfinite(raw.grad).all()
+
+
+def test_gated_ranked_negative_margin_forward_reports_metrics() -> None:
+    raw, z = make_embeddings()
+    y = torch.tensor([0, 0, 1, 1])
+    matrix_id = torch.arange(4)
+    loss_fn = make_loss(
+        "gated_ranked_negative_margin",
+        reliable_negative_power=1.0,
+        reliable_negative_floor=0.05,
+        anchor_gate_temperature=0.1,
+        negative_anchor_budget=0.05,
+    )
+
+    total, metrics = loss_fn(z, y, matrix_id)
+
+    assert torch.isfinite(total)
+    assert metrics["gated_ranked_negative_margin_anchors"] > 0.0
+    assert metrics["gated_ranked_negative_gate_mean"] > 0.0
     total.backward()
     assert raw.grad is not None
     assert torch.isfinite(raw.grad).all()

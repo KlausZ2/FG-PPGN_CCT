@@ -1229,6 +1229,8 @@ class WLContrastiveLoss(nn.Module):
         reliable_prototype_weight: float = 0.5,
         reliable_uniformity_weight: float = 1.0,
         reliable_prototype_temperature: float = 0.2,
+        anchor_gate_temperature: float = 0.1,
+        negative_anchor_budget: float = 0.05,
     ) -> None:
         super().__init__()
         self.register_buffer("kernels", kernels.float())
@@ -1273,6 +1275,8 @@ class WLContrastiveLoss(nn.Module):
         self.reliable_prototype_weight = max(0.0, float(reliable_prototype_weight))
         self.reliable_uniformity_weight = max(0.0, float(reliable_uniformity_weight))
         self.reliable_prototype_temperature = max(1.0e-6, float(reliable_prototype_temperature))
+        self.anchor_gate_temperature = max(1.0e-6, float(anchor_gate_temperature))
+        self.negative_anchor_budget = max(0.0, float(negative_anchor_budget))
         self.affinity_mlp: nn.Module | None = None
         if affinity_mode == "learned":
             if self.pair_features is None:
@@ -1618,6 +1622,48 @@ class WLContrastiveLoss(nn.Module):
         metrics["prototype_margin_pairs"] = float(valid.sum().detach().cpu())
         return loss, metrics
 
+    def _compact_prototype_margin_loss(
+        self,
+        z: torch.Tensor,
+        y: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        metrics = {
+            "compact_prototype_margin": 0.0,
+            "compact_prototype_compactness": 0.0,
+            "compact_prototype_pairs": 0.0,
+        }
+        labels = y.view(-1).long()
+        classes = torch.unique(labels)
+        if int(classes.numel()) < 2:
+            return zero, metrics
+
+        prototypes = []
+        target = torch.empty_like(labels)
+        for idx, label in enumerate(classes):
+            class_mask = labels == label
+            class_z = z[class_mask]
+            if class_z.numel() == 0:
+                continue
+            prototypes.append(F.normalize(class_z.mean(dim=0), dim=0))
+            target[class_mask] = idx
+        if len(prototypes) < 2:
+            return zero, metrics
+
+        proto = torch.stack(prototypes, dim=0)
+        own_proto = proto[target]
+        compactness = (1.0 - (z * own_proto).sum(dim=-1)).mean()
+
+        valid = ~torch.eye(proto.size(0), dtype=torch.bool, device=z.device)
+        cosine = proto @ proto.t()
+        margin_violation = F.relu(cosine - self.hard_margin).pow(2)
+        separation = margin_violation[valid].mean()
+        loss = self.reliable_uniformity_weight * compactness + self.reliable_prototype_weight * separation
+        metrics["compact_prototype_margin"] = float(loss.detach().cpu())
+        metrics["compact_prototype_compactness"] = float(compactness.detach().cpu())
+        metrics["compact_prototype_pairs"] = float(valid.sum().detach().cpu())
+        return loss, metrics
+
     def _prototype_nce_loss(
         self,
         z: torch.Tensor,
@@ -1863,6 +1909,48 @@ class WLContrastiveLoss(nn.Module):
         metrics["ranked_negative_margin_pairs"] = float(denom.detach().cpu())
         return loss, metrics
 
+    def _gated_ranked_negative_margin_loss(
+        self,
+        z: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+        reliability_weights: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        metrics = {
+            "gated_ranked_negative_margin": 0.0,
+            "gated_ranked_negative_margin_anchors": 0.0,
+            "gated_ranked_negative_gate_mean": 0.0,
+        }
+        weights = reliability_weights.to(dtype=z.dtype).clamp(min=0.0) * neg_mask.float()
+        weights = weights.masked_fill(torch.eye(z.size(0), dtype=torch.bool, device=z.device), 0.0)
+        if not pos_mask.any() or weights.detach().sum().item() <= 1.0e-12:
+            return zero, metrics
+
+        cosine = z @ z.t()
+        pos_weights = pos_mask.float()
+        pos_count = pos_weights.sum(dim=1)
+        row_weight = weights.sum(dim=1)
+        usable = (pos_count > 1.0e-12) & (row_weight > 1.0e-12)
+        if not usable.any():
+            return zero, metrics
+
+        pos_center = (cosine * pos_weights).sum(dim=1) / pos_count.clamp_min(1.0e-12)
+        neg_center = (cosine * weights).sum(dim=1) / row_weight.clamp_min(1.0e-12)
+        gate = torch.sigmoid((pos_center - neg_center) / self.anchor_gate_temperature).detach()
+
+        boundary = (pos_center - self.hard_margin).view(-1, 1)
+        violation = F.relu(cosine - boundary).pow(2)
+        per_anchor = (weights * violation).sum(dim=1) / row_weight.clamp_min(1.0e-12)
+        if self.negative_anchor_budget > 0.0:
+            per_anchor = torch.minimum(per_anchor, torch.full_like(per_anchor, self.negative_anchor_budget))
+        gated = gate * per_anchor
+        loss = gated[usable].mean()
+        metrics["gated_ranked_negative_margin"] = float(loss.detach().cpu())
+        metrics["gated_ranked_negative_margin_anchors"] = float(usable.detach().sum().cpu())
+        metrics["gated_ranked_negative_gate_mean"] = float(gate[usable].detach().mean().cpu())
+        return loss, metrics
+
     def _mochi_hard_mixup_loss(
         self,
         z: torch.Tensor,
@@ -1972,6 +2060,9 @@ class WLContrastiveLoss(nn.Module):
             "balanced_hard_mixup_classes": 0.0,
             "prototype_margin": 0.0,
             "prototype_margin_pairs": 0.0,
+            "compact_prototype_margin": 0.0,
+            "compact_prototype_compactness": 0.0,
+            "compact_prototype_pairs": 0.0,
             "prototype_nce": 0.0,
             "prototype_nce_classes": 0.0,
             "balanced_prototype_nce": 0.0,
@@ -1996,6 +2087,9 @@ class WLContrastiveLoss(nn.Module):
             "safe_negative_weight_mean": 0.0,
             "ranked_negative_margin": 0.0,
             "ranked_negative_margin_pairs": 0.0,
+            "gated_ranked_negative_margin": 0.0,
+            "gated_ranked_negative_margin_anchors": 0.0,
+            "gated_ranked_negative_gate_mean": 0.0,
             "mochi_hard_mixup": 0.0,
             "mochi_hard_mixup_pairs": 0.0,
         }
@@ -2041,6 +2135,11 @@ class WLContrastiveLoss(nn.Module):
             loss, proto_metrics = self._prototype_margin_loss(z, y, zero)
             total = total + self.projected_negative_weight * loss
             metrics.update(proto_metrics)
+
+        if "compact_prototype_margin" in self.negative_schemes and self.projected_negative_weight > 0.0:
+            loss, compact_proto_metrics = self._compact_prototype_margin_loss(z, y, zero)
+            total = total + self.projected_negative_weight * loss
+            metrics.update(compact_proto_metrics)
 
         if "prototype_nce" in self.negative_schemes and self.projected_negative_weight > 0.0:
             loss, proto_nce_metrics = self._prototype_nce_loss(z, y, zero)
@@ -2098,6 +2197,17 @@ class WLContrastiveLoss(nn.Module):
             )
             total = total + self.projected_negative_weight * loss
             metrics.update(ranked_metrics)
+
+        if "gated_ranked_negative_margin" in self.negative_schemes and self.projected_negative_weight > 0.0:
+            loss, gated_metrics = self._gated_ranked_negative_margin_loss(
+                z,
+                pos_mask,
+                neg_mask,
+                reliability_weights,
+                zero,
+            )
+            total = total + self.projected_negative_weight * loss
+            metrics.update(gated_metrics)
 
         if "mochi_hard_mixup" in self.negative_schemes and self.projected_negative_weight > 0.0:
             weights = torch.maximum(hard_pair_weights, reliability_weights.detach() * neg_mask.float())
@@ -2985,6 +3095,8 @@ def train_variant(
                 reliable_prototype_weight=getattr(args, "reliable_prototype_weight", 0.5),
                 reliable_uniformity_weight=getattr(args, "reliable_uniformity_weight", 1.0),
                 reliable_prototype_temperature=getattr(args, "reliable_prototype_temperature", 0.2),
+                anchor_gate_temperature=getattr(args, "anchor_gate_temperature", 0.1),
+                negative_anchor_budget=getattr(args, "negative_anchor_budget", 0.05),
             ).to(device)
             optimizer_params = list(model.parameters()) + list(contrastive_loss.parameters())
         else:
@@ -3747,6 +3859,7 @@ def parse_args():
             "adaptive_dim_projected_noise",
             "balanced_hard_mixup",
             "prototype_margin",
+            "compact_prototype_margin",
             "prototype_nce",
             "balanced_prototype_nce",
             "ambiguous_hard_filter",
@@ -3757,6 +3870,7 @@ def parse_args():
             "prototype_reliable_uniformity",
             "safe_negative_uniformity",
             "ranked_negative_margin",
+            "gated_ranked_negative_margin",
             "mochi_hard_mixup",
         ],
         default=[],
@@ -3785,6 +3899,8 @@ def parse_args():
     parser.add_argument("--reliable-prototype-weight", type=float, default=0.5)
     parser.add_argument("--reliable-uniformity-weight", type=float, default=1.0)
     parser.add_argument("--reliable-prototype-temperature", type=float, default=0.2)
+    parser.add_argument("--anchor-gate-temperature", type=float, default=0.1)
+    parser.add_argument("--negative-anchor-budget", type=float, default=0.05)
     parser.add_argument("--negative-weight-warmup-epochs", type=int, default=0)
     parser.add_argument("--negative-weight-start-scale", type=float, default=1.0)
     parser.add_argument("--save-models", action="store_true")

@@ -1112,6 +1112,10 @@ def worker_command(args: argparse.Namespace, dataset_name: str, out_root: Path) 
         str(args.reliable_uniformity_weight),
         "--reliable-prototype-temperature",
         str(args.reliable_prototype_temperature),
+        "--anchor-gate-temperature",
+        str(args.anchor_gate_temperature),
+        "--negative-anchor-budget",
+        str(args.negative_anchor_budget),
         "--negative-weight-warmup-epochs",
         str(args.negative_weight_warmup_epochs),
         "--negative-weight-start-scale",
@@ -1276,6 +1280,7 @@ def parse_args() -> argparse.Namespace:
             "adaptive_dim_projected_noise",
             "balanced_hard_mixup",
             "prototype_margin",
+            "compact_prototype_margin",
             "prototype_nce",
             "balanced_prototype_nce",
             "ambiguous_hard_filter",
@@ -1286,6 +1291,7 @@ def parse_args() -> argparse.Namespace:
             "prototype_reliable_uniformity",
             "safe_negative_uniformity",
             "ranked_negative_margin",
+            "gated_ranked_negative_margin",
             "mochi_hard_mixup",
         ],
         default=[],
@@ -1313,6 +1319,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--reliable-prototype-weight", type=float, default=0.5)
     parser.add_argument("--reliable-uniformity-weight", type=float, default=1.0)
     parser.add_argument("--reliable-prototype-temperature", type=float, default=0.2)
+    parser.add_argument("--anchor-gate-temperature", type=float, default=0.1)
+    parser.add_argument("--negative-anchor-budget", type=float, default=0.05)
     parser.add_argument("--negative-weight-warmup-epochs", type=int, default=0)
     parser.add_argument("--negative-weight-start-scale", type=float, default=1.0)
     parser.add_argument("--affinity-hidden-dim", type=int, default=32)

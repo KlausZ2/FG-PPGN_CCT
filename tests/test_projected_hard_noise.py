@@ -169,3 +169,33 @@ def test_balanced_hard_mixup_forward_reports_metrics() -> None:
     total.backward()
     assert raw.grad is not None
     assert torch.isfinite(raw.grad).all()
+
+
+def test_prototype_margin_forward_reports_metrics() -> None:
+    raw, z = make_embeddings()
+    y = torch.tensor([0, 0, 1, 1])
+    matrix_id = torch.arange(4)
+    loss_fn = make_loss("prototype_margin")
+
+    total, metrics = loss_fn(z, y, matrix_id)
+
+    assert torch.isfinite(total)
+    assert metrics["prototype_margin_pairs"] > 0.0
+    total.backward()
+    assert raw.grad is not None
+    assert torch.isfinite(raw.grad).all()
+
+
+def test_negative_uniformity_forward_reports_metrics() -> None:
+    raw, z = make_embeddings()
+    y = torch.tensor([0, 0, 1, 1])
+    matrix_id = torch.arange(4)
+    loss_fn = make_loss("negative_uniformity")
+
+    total, metrics = loss_fn(z, y, matrix_id)
+
+    assert torch.isfinite(total)
+    assert metrics["negative_uniformity_pairs"] > 0.0
+    total.backward()
+    assert raw.grad is not None
+    assert torch.isfinite(raw.grad).all()

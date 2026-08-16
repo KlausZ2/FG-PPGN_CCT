@@ -2,6 +2,10 @@
 
 Date: 2026-08-15 UTC.
 
+Update: V3 on 2026-08-16 found a dataset-aware selected negative-augmentation
+policy that improves 5/7 datasets relative to no-negative CA-GNN. See
+`context_aware_wl/NEGATIVE_AUGMENTATION_V3_RESULTS.md`.
+
 ## Summary
 
 This run tested stronger negative-augmentation ideas on top of the selected

@@ -382,6 +382,7 @@ def make_train_args(args: argparse.Namespace, *, affinity_mode: str, node_label_
         adaptive_unimportant_noise_multiplier=args.adaptive_unimportant_noise_multiplier,
         balanced_mixup_alpha=args.balanced_mixup_alpha,
         balanced_mixup_noise_std=args.balanced_mixup_noise_std,
+        ambiguous_negative_suppression=args.ambiguous_negative_suppression,
         hidden_dim=args.hidden_dim,
         lr=args.lr,
         lr_decay_gamma=args.lr_decay_gamma,
@@ -708,6 +709,7 @@ def write_report(out_dir: Path, args: argparse.Namespace, rows: list[dict], fail
         f"- Dimdrop top-frac/loss-margin/independent-multiplier: {args.dimdrop_top_frac}/{args.dimdrop_loss_margin}/{args.independent_noise_multiplier}",
         f"- Adaptive dim important/unimportant multipliers: {args.adaptive_important_noise_multiplier}/{args.adaptive_unimportant_noise_multiplier}",
         f"- Balanced mixup alpha/noise-std: {args.balanced_mixup_alpha}/{args.balanced_mixup_noise_std}",
+        f"- Ambiguous negative suppression: {args.ambiguous_negative_suppression}",
         "",
         "## Best By Dataset",
         "",
@@ -1090,6 +1092,8 @@ def worker_command(args: argparse.Namespace, dataset_name: str, out_root: Path) 
         str(args.balanced_mixup_alpha),
         "--balanced-mixup-noise-std",
         str(args.balanced_mixup_noise_std),
+        "--ambiguous-negative-suppression",
+        str(args.ambiguous_negative_suppression),
         "--affinity-hidden-dim",
         str(args.affinity_hidden_dim),
         "--affinity-dropout",
@@ -1249,6 +1253,9 @@ def parse_args() -> argparse.Namespace:
             "dimdrop_projected_noise",
             "adaptive_dim_projected_noise",
             "balanced_hard_mixup",
+            "prototype_margin",
+            "ambiguous_hard_filter",
+            "negative_uniformity",
         ],
         default=[],
     )
@@ -1269,6 +1276,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--adaptive-unimportant-noise-multiplier", type=float, default=0.25)
     parser.add_argument("--balanced-mixup-alpha", type=float, default=0.2)
     parser.add_argument("--balanced-mixup-noise-std", type=float, default=0.0)
+    parser.add_argument("--ambiguous-negative-suppression", type=float, default=0.5)
     parser.add_argument("--affinity-hidden-dim", type=int, default=32)
     parser.add_argument("--affinity-dropout", type=float, default=0.1)
     parser.add_argument("--affinity-supervision-weight", type=float, default=0.1)

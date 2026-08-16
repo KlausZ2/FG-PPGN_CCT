@@ -7,6 +7,10 @@ ultra-micro `hard_noise` reaches `0.4317 +/- 0.0564`, replacing the earlier
 `0.4267 +/- 0.0546` selected ENZYMES row. See
 `context_aware_wl/NEGATIVE_AUGMENTATION_V2_RESULTS.md`.
 
+Second update: a 2026-08-16 V3 follow-up found a dataset-aware selected
+negative-augmentation policy with positive gains on 5/7 datasets. See
+`context_aware_wl/NEGATIVE_AUGMENTATION_V3_RESULTS.md`.
+
 This sweep keeps the context-aware WL guidance and replaces the SVM endpoint with trainable GNN backbones. The new experiments add synthetic negative-pair losses inside `WLContrastiveLoss`.
 
 ## Implementation

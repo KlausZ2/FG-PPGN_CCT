@@ -387,6 +387,8 @@ def make_train_args(args: argparse.Namespace, *, affinity_mode: str, node_label_
         reliable_negative_floor=args.reliable_negative_floor,
         reliable_prototype_weight=args.reliable_prototype_weight,
         reliable_uniformity_weight=args.reliable_uniformity_weight,
+        negative_weight_warmup_epochs=args.negative_weight_warmup_epochs,
+        negative_weight_start_scale=args.negative_weight_start_scale,
         hidden_dim=args.hidden_dim,
         lr=args.lr,
         lr_decay_gamma=args.lr_decay_gamma,
@@ -715,6 +717,7 @@ def write_report(out_dir: Path, args: argparse.Namespace, rows: list[dict], fail
         f"- Balanced mixup alpha/noise-std: {args.balanced_mixup_alpha}/{args.balanced_mixup_noise_std}",
         f"- Ambiguous negative suppression: {args.ambiguous_negative_suppression}",
         f"- Reliable negative power/floor/prototype/uniformity: {args.reliable_negative_power}/{args.reliable_negative_floor}/{args.reliable_prototype_weight}/{args.reliable_uniformity_weight}",
+        f"- Negative weight warmup/start-scale: {args.negative_weight_warmup_epochs}/{args.negative_weight_start_scale}",
         "",
         "## Best By Dataset",
         "",
@@ -1107,6 +1110,10 @@ def worker_command(args: argparse.Namespace, dataset_name: str, out_root: Path) 
         str(args.reliable_prototype_weight),
         "--reliable-uniformity-weight",
         str(args.reliable_uniformity_weight),
+        "--negative-weight-warmup-epochs",
+        str(args.negative_weight_warmup_epochs),
+        "--negative-weight-start-scale",
+        str(args.negative_weight_start_scale),
         "--affinity-hidden-dim",
         str(args.affinity_hidden_dim),
         "--affinity-dropout",
@@ -1267,8 +1274,11 @@ def parse_args() -> argparse.Namespace:
             "adaptive_dim_projected_noise",
             "balanced_hard_mixup",
             "prototype_margin",
+            "prototype_nce",
+            "balanced_prototype_nce",
             "ambiguous_hard_filter",
             "negative_uniformity",
+            "supervised_supcon",
             "reliable_negative_separation",
         ],
         default=[],
@@ -1295,6 +1305,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--reliable-negative-floor", type=float, default=0.05)
     parser.add_argument("--reliable-prototype-weight", type=float, default=0.5)
     parser.add_argument("--reliable-uniformity-weight", type=float, default=1.0)
+    parser.add_argument("--negative-weight-warmup-epochs", type=int, default=0)
+    parser.add_argument("--negative-weight-start-scale", type=float, default=1.0)
     parser.add_argument("--affinity-hidden-dim", type=int, default=32)
     parser.add_argument("--affinity-dropout", type=float, default=0.1)
     parser.add_argument("--affinity-supervision-weight", type=float, default=0.1)

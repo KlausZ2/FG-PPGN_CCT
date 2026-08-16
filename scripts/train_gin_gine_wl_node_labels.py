@@ -1616,6 +1616,46 @@ class WLContrastiveLoss(nn.Module):
         metrics["prototype_margin_pairs"] = float(valid.sum().detach().cpu())
         return loss, metrics
 
+    def _prototype_nce_loss(
+        self,
+        z: torch.Tensor,
+        y: torch.Tensor,
+        zero: torch.Tensor,
+        *,
+        balanced: bool = False,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        metric_name = "balanced_prototype_nce" if balanced else "prototype_nce"
+        metrics = {
+            metric_name: 0.0,
+            f"{metric_name}_classes": 0.0,
+        }
+        labels = y.view(-1).long()
+        classes = torch.unique(labels)
+        if int(classes.numel()) < 2:
+            return zero, metrics
+        prototypes = []
+        target = torch.empty_like(labels)
+        for idx, label in enumerate(classes):
+            class_mask = labels == label
+            class_z = z[class_mask]
+            if class_z.numel() == 0:
+                continue
+            prototypes.append(F.normalize(class_z.mean(dim=0), dim=0))
+            target[class_mask] = idx
+        if len(prototypes) < 2:
+            return zero, metrics
+        proto = torch.stack(prototypes, dim=0)
+        logits = z @ proto.t() / self.tau
+        weight = None
+        if balanced:
+            counts = torch.stack([(labels == label).sum() for label in classes]).to(dtype=z.dtype, device=z.device)
+            weight = counts.sum() / counts.clamp_min(1.0)
+            weight = weight / weight.mean().clamp_min(1.0e-12)
+        loss = F.cross_entropy(logits, target, weight=weight)
+        metrics[metric_name] = float(loss.detach().cpu())
+        metrics[f"{metric_name}_classes"] = float(len(prototypes))
+        return loss, metrics
+
     def _negative_uniformity_loss(
         self,
         z: torch.Tensor,
@@ -1635,6 +1675,30 @@ class WLContrastiveLoss(nn.Module):
         loss = torch.logsumexp(values / self.tau, dim=0) - math.log(float(values.numel()))
         metrics["negative_uniformity"] = float(loss.detach().cpu())
         metrics["negative_uniformity_pairs"] = float(values.numel())
+        return loss, metrics
+
+    def _supervised_supcon_loss(
+        self,
+        z: torch.Tensor,
+        pos_mask: torch.Tensor,
+        valid: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        metrics = {
+            "supervised_supcon": 0.0,
+            "supervised_supcon_anchors": 0.0,
+        }
+        pos_count = pos_mask.float().sum(dim=1)
+        usable = pos_count > 1.0e-12
+        if not usable.any():
+            return zero, metrics
+        cosine = z @ z.t()
+        logits = (cosine / self.tau).masked_fill(~valid, -1.0e9)
+        log_prob = logits - torch.logsumexp(logits, dim=1, keepdim=True)
+        per_anchor = -(pos_mask.float() * log_prob).sum(dim=1) / pos_count.clamp_min(1.0e-12)
+        loss = per_anchor[usable].mean()
+        metrics["supervised_supcon"] = float(loss.detach().cpu())
+        metrics["supervised_supcon_anchors"] = float(usable.detach().sum().cpu())
         return loss, metrics
 
     def _weighted_negative_uniformity_loss(
@@ -1739,8 +1803,14 @@ class WLContrastiveLoss(nn.Module):
             "balanced_hard_mixup_classes": 0.0,
             "prototype_margin": 0.0,
             "prototype_margin_pairs": 0.0,
+            "prototype_nce": 0.0,
+            "prototype_nce_classes": 0.0,
+            "balanced_prototype_nce": 0.0,
+            "balanced_prototype_nce_classes": 0.0,
             "negative_uniformity": 0.0,
             "negative_uniformity_pairs": 0.0,
+            "supervised_supcon": 0.0,
+            "supervised_supcon_anchors": 0.0,
             "reliable_negative_separation": 0.0,
             "reliable_negative_separation_pairs": 0.0,
             "reliable_negative_uniformity": 0.0,
@@ -1790,10 +1860,25 @@ class WLContrastiveLoss(nn.Module):
             total = total + self.projected_negative_weight * loss
             metrics.update(proto_metrics)
 
+        if "prototype_nce" in self.negative_schemes and self.projected_negative_weight > 0.0:
+            loss, proto_nce_metrics = self._prototype_nce_loss(z, y, zero)
+            total = total + self.projected_negative_weight * loss
+            metrics.update(proto_nce_metrics)
+
+        if "balanced_prototype_nce" in self.negative_schemes and self.projected_negative_weight > 0.0:
+            loss, balanced_proto_nce_metrics = self._prototype_nce_loss(z, y, zero, balanced=True)
+            total = total + self.projected_negative_weight * loss
+            metrics.update(balanced_proto_nce_metrics)
+
         if "negative_uniformity" in self.negative_schemes and self.projected_negative_weight > 0.0:
             loss, uniform_metrics = self._negative_uniformity_loss(z, neg_mask, zero)
             total = total + self.projected_negative_weight * loss
             metrics.update(uniform_metrics)
+
+        if "supervised_supcon" in self.negative_schemes and self.projected_negative_weight > 0.0:
+            loss, supcon_metrics = self._supervised_supcon_loss(z, pos_mask, valid, zero)
+            total = total + self.projected_negative_weight * loss
+            metrics.update(supcon_metrics)
 
         if "reliable_negative_separation" in self.negative_schemes and self.projected_negative_weight > 0.0:
             loss, reliable_metrics = self._reliable_negative_separation_loss(z, y, neg_mask, reliability_weights, zero)
@@ -2691,11 +2776,21 @@ def train_variant(
             step_size=args.lr_decay_step,
             gamma=args.lr_decay_gamma,
         )
+        base_projected_negative_weight = getattr(args, "projected_negative_weight", 0.2)
 
         best_val = -1.0
         best_test = 0.0
         for epoch in range(1, args.epochs + 1):
             model.train()
+            if use_contrastive and contrastive_loss is not None:
+                warmup_epochs = max(0, int(getattr(args, "negative_weight_warmup_epochs", 0)))
+                start_scale = max(0.0, float(getattr(args, "negative_weight_start_scale", 1.0)))
+                if warmup_epochs > 0:
+                    progress = min(1.0, float(epoch) / float(warmup_epochs))
+                    scale = start_scale + (1.0 - start_scale) * progress
+                else:
+                    scale = 1.0
+                contrastive_loss.projected_negative_weight = base_projected_negative_weight * scale
             for batch in train_loader:
                 batch = batch.to(device)
                 optimizer.zero_grad()
@@ -3431,8 +3526,11 @@ def parse_args():
             "adaptive_dim_projected_noise",
             "balanced_hard_mixup",
             "prototype_margin",
+            "prototype_nce",
+            "balanced_prototype_nce",
             "ambiguous_hard_filter",
             "negative_uniformity",
+            "supervised_supcon",
             "reliable_negative_separation",
         ],
         default=[],
@@ -3460,6 +3558,8 @@ def parse_args():
     parser.add_argument("--reliable-negative-floor", type=float, default=0.05)
     parser.add_argument("--reliable-prototype-weight", type=float, default=0.5)
     parser.add_argument("--reliable-uniformity-weight", type=float, default=1.0)
+    parser.add_argument("--negative-weight-warmup-epochs", type=int, default=0)
+    parser.add_argument("--negative-weight-start-scale", type=float, default=1.0)
     parser.add_argument("--save-models", action="store_true")
     parser.add_argument("--no-figure4", action="store_true")
     parser.add_argument("--no-cuda", action="store_true")

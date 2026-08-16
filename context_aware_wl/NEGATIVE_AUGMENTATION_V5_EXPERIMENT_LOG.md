@@ -1,0 +1,108 @@
+# Negative Augmentation V5 Experiment Log
+
+Date: 2026-08-16 UTC.
+
+## New Constraint
+
+The earlier V4 result is not sufficient: although it had 5/7 positive rows,
+the negative rows were too large and the mean delta was negative. V5 therefore
+uses stricter criteria:
+
+- same method family across all datasets;
+- per-dataset hyperparameter tuning is allowed, but method switching is not;
+- at least 5/7 datasets must improve;
+- total positive gain must exceed total loss;
+- mean delta over the seven datasets must exceed +0.01;
+- avoid obvious test-set hyperparameter cheating; use paired seeds where
+  possible.
+
+## Resource Split
+
+GPU 2-4 were used mainly for improving the existing prototype/uniformity
+family. GPU 5-7 were used mainly for new methods from graph/general
+contrastive-learning directions: prototype NCE, balanced prototype NCE, SupCon,
+false-hard filtering, and curriculum/warmup.
+
+## Main Finding So Far
+
+The strongest method family is:
+
+`prototype_margin + negative_uniformity + ambiguous_hard_filter + tiny hard_noise`
+
+with:
+
+- `projected_negative_weight` around 0.0018;
+- `negative_noise_std=0.001`;
+- `negative_noise_max_ratio=0.05`;
+- `hard_negative_noise_weight=0.001`;
+- `ambiguous_negative_suppression=0.3`.
+
+This method passed the stricter paired full criterion on two seeds but not a
+third seed:
+
+| Seed | Positive | Mean Delta | Gain Sum | Loss Sum | Status |
+|---|---:|---:|---:|---:|---|
+| 20260816 | 5/7 | +0.0170 | +0.1454 | +0.0261 | pass |
+| 20260817 | 6/7 | +0.0123 | +0.0992 | +0.0128 | pass |
+| 20260818 | 3/7 | +0.0003 | +0.0376 | +0.0356 | fail |
+
+So the method is promising but not yet stable enough to claim final success.
+
+## Failed Or Weaker Directions
+
+- Pure `prototype_margin + negative_uniformity` can show screen gains, but full
+  results are unstable and often negative.
+- `prototype_nce + negative_uniformity` had negative screen mean.
+- `prototype_nce` alone improved ENZYMES/BZR in screen but hurt PTC/DHFR.
+- `balanced_prototype_nce` did not fix the instability.
+- `supervised_supcon` improved BZR/DHFR in screen but hurt too many other
+  datasets.
+- `supervised_supcon + ambiguous_hard_filter` was worse.
+- The strongest screen mixed method did not reproduce against historical
+  baseline, so paired-seed evaluation was added.
+
+## Current Follow-Up
+
+Seed 20260818 is the current hard case, especially COX2. Additional variants
+are testing whether reducing or removing `hard_noise` can preserve 5/7 while
+recovering average delta above +0.01.
+
+## Seed 20260818 Follow-Up Results
+
+All rows below compare against the paired no-negative CA-GNN run with the same
+seed and folds.
+
+| Variant | Positive | Mean Delta | Gain Sum | Loss Sum | Outcome |
+|---|---:|---:|---:|---:|---|
+| w=0.0018 standard | 3/7 | +0.0003 | +0.0376 | +0.0356 | fail |
+| w=0.0018 hard_noise=0.0005 | 4/7 | +0.0024 | +0.0591 | +0.0421 | fail |
+| w=0.0018 suppression=0.5 | 6/7 | +0.0010 | +0.0264 | +0.0194 | fail: mean too low |
+| w=0.0018 no hard margin | 3/7 | +0.0003 | +0.0511 | +0.0493 | fail |
+| w=0.0018 no hard_noise | 5/7 | +0.0074 | +0.0671 | +0.0153 | fail: mean too low |
+| w=0.0015 no hard_noise | 4/7 | +0.0027 | +0.0375 | +0.0184 | fail |
+| w=0.001 no hard_noise | 4/7 | -0.0002 | +0.0509 | +0.0525 | fail |
+| w=0.0018 ratio=0.1 | 5/7 | +0.0053 | +0.0505 | +0.0133 | fail: mean too low |
+| w=0.0018 ratio=0.15 suppression=0.5 | 4/7 | -0.0012 | +0.0540 | +0.0620 | fail |
+| w=0.0018 ratio=0.1 late warmup 25 | 4/7 | +0.0036 | +0.0541 | +0.0292 | fail |
+
+The repeated hard case is COX2. Most variants improve MUTAG, ENZYMES, BZR,
+and often IMDB-BINARY/DHFR, but COX2 remains negative on seed 20260818.
+
+## Current Best But Not Final
+
+The best currently observed paired full setting is the standard mixed method
+with `projected_negative_weight=0.0018`, `negative_noise_std=0.001`,
+`negative_noise_max_ratio=0.05`, `hard_negative_noise_weight=0.001`, and
+`ambiguous_negative_suppression=0.3`.
+
+It passes all strict criteria on seeds 20260816 and 20260817, but fails on
+seed 20260818. Therefore it is not yet stable enough to call the final answer.
+
+Next promising directions:
+
+- explicit debiased negative correction rather than only suppressing hard pairs;
+- validation-safe COX2 hyperparameter search within the same mixed method
+  family;
+- lower prototype/uniformity pressure only for datasets whose validation
+  curves indicate majority-class collapse;
+- paired multi-seed selection instead of single historical baseline comparison.

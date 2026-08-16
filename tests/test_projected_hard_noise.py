@@ -190,6 +190,36 @@ def test_prototype_margin_forward_reports_metrics() -> None:
     assert torch.isfinite(raw.grad).all()
 
 
+def test_prototype_nce_forward_reports_metrics() -> None:
+    raw, z = make_embeddings()
+    y = torch.tensor([0, 0, 1, 1])
+    matrix_id = torch.arange(4)
+    loss_fn = make_loss("prototype_nce")
+
+    total, metrics = loss_fn(z, y, matrix_id)
+
+    assert torch.isfinite(total)
+    assert metrics["prototype_nce_classes"] > 0.0
+    total.backward()
+    assert raw.grad is not None
+    assert torch.isfinite(raw.grad).all()
+
+
+def test_balanced_prototype_nce_forward_reports_metrics() -> None:
+    raw, z = make_embeddings()
+    y = torch.tensor([0, 0, 1, 1])
+    matrix_id = torch.arange(4)
+    loss_fn = make_loss("balanced_prototype_nce")
+
+    total, metrics = loss_fn(z, y, matrix_id)
+
+    assert torch.isfinite(total)
+    assert metrics["balanced_prototype_nce_classes"] > 0.0
+    total.backward()
+    assert raw.grad is not None
+    assert torch.isfinite(raw.grad).all()
+
+
 def test_negative_uniformity_forward_reports_metrics() -> None:
     raw, z = make_embeddings()
     y = torch.tensor([0, 0, 1, 1])
@@ -200,6 +230,21 @@ def test_negative_uniformity_forward_reports_metrics() -> None:
 
     assert torch.isfinite(total)
     assert metrics["negative_uniformity_pairs"] > 0.0
+    total.backward()
+    assert raw.grad is not None
+    assert torch.isfinite(raw.grad).all()
+
+
+def test_supervised_supcon_forward_reports_metrics() -> None:
+    raw, z = make_embeddings()
+    y = torch.tensor([0, 0, 1, 1])
+    matrix_id = torch.arange(4)
+    loss_fn = make_loss("supervised_supcon")
+
+    total, metrics = loss_fn(z, y, matrix_id)
+
+    assert torch.isfinite(total)
+    assert metrics["supervised_supcon_anchors"] > 0.0
     total.backward()
     assert raw.grad is not None
     assert torch.isfinite(raw.grad).all()

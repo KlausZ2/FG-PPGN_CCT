@@ -1280,6 +1280,7 @@ def parse_args() -> argparse.Namespace:
             "negative_uniformity",
             "supervised_supcon",
             "reliable_negative_separation",
+            "debiased_negative_uniformity",
         ],
         default=[],
     )

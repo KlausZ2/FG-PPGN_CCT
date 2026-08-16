@@ -1728,6 +1728,35 @@ class WLContrastiveLoss(nn.Module):
         metrics["reliable_negative_weight_mean"] = float(active_weights.detach().mean().cpu())
         return loss, metrics
 
+    def _debiased_negative_uniformity_loss(
+        self,
+        z: torch.Tensor,
+        neg_mask: torch.Tensor,
+        false_negative_scores: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        metrics = {
+            "debiased_negative_uniformity": 0.0,
+            "debiased_negative_uniformity_pairs": 0.0,
+            "debiased_negative_weight_mean": 0.0,
+        }
+        weights = (1.0 - false_negative_scores.detach()).clamp(min=self.reliable_negative_floor)
+        if self.reliable_negative_power != 1.0:
+            weights = weights.pow(self.reliable_negative_power)
+        weights = weights.to(dtype=z.dtype) * neg_mask.float()
+        weights = weights.masked_fill(torch.eye(z.size(0), dtype=torch.bool, device=z.device), 0.0)
+        active = weights > 1.0e-12
+        if not active.any():
+            return zero, metrics
+        cosine = z @ z.t()
+        active_weights = weights[active]
+        logits = cosine[active] / self.tau + torch.log(active_weights.clamp_min(1.0e-12))
+        loss = torch.logsumexp(logits, dim=0) - torch.log(active_weights.sum().clamp_min(1.0e-12))
+        metrics["debiased_negative_uniformity"] = float(loss.detach().cpu())
+        metrics["debiased_negative_uniformity_pairs"] = float(active_weights.detach().sum().cpu())
+        metrics["debiased_negative_weight_mean"] = float(active_weights.detach().mean().cpu())
+        return loss, metrics
+
     def _reliable_negative_separation_loss(
         self,
         z: torch.Tensor,
@@ -1816,6 +1845,9 @@ class WLContrastiveLoss(nn.Module):
             "reliable_negative_uniformity": 0.0,
             "reliable_negative_uniformity_pairs": 0.0,
             "reliable_negative_weight_mean": 0.0,
+            "debiased_negative_uniformity": 0.0,
+            "debiased_negative_uniformity_pairs": 0.0,
+            "debiased_negative_weight_mean": 0.0,
         }
         if "random_noise" in self.negative_schemes and self.random_negative_weight > 0.0:
             loss, count = self._noise_margin_loss(z, neg_mask.float(), zero)
@@ -1884,6 +1916,11 @@ class WLContrastiveLoss(nn.Module):
             loss, reliable_metrics = self._reliable_negative_separation_loss(z, y, neg_mask, reliability_weights, zero)
             total = total + self.projected_negative_weight * loss
             metrics.update(reliable_metrics)
+
+        if "debiased_negative_uniformity" in self.negative_schemes and self.projected_negative_weight > 0.0:
+            loss, debiased_metrics = self._debiased_negative_uniformity_loss(z, neg_mask, 1.0 - reliability_weights, zero)
+            total = total + self.projected_negative_weight * loss
+            metrics.update(debiased_metrics)
 
         if "dimdrop_noise" in self.negative_schemes and self.dimdrop_negative_weight > 0.0:
             dim_mask = self._dimension_drop_mask(z, valid, pos_mask, zero)
@@ -3532,6 +3569,7 @@ def parse_args():
             "negative_uniformity",
             "supervised_supcon",
             "reliable_negative_separation",
+            "debiased_negative_uniformity",
         ],
         default=[],
         help="Synthetic negative-pair augmentations added to WLCL training.",

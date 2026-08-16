@@ -84,9 +84,52 @@ seed and folds.
 | w=0.0018 ratio=0.1 | 5/7 | +0.0053 | +0.0505 | +0.0133 | fail: mean too low |
 | w=0.0018 ratio=0.15 suppression=0.5 | 4/7 | -0.0012 | +0.0540 | +0.0620 | fail |
 | w=0.0018 ratio=0.1 late warmup 25 | 4/7 | +0.0036 | +0.0541 | +0.0292 | fail |
+| w=0.0005 ratio=0.1 no hard_noise | 5/7 | +0.0074 | +0.0671 | +0.0153 | fail: mean too low |
+| w=0.0005 ratio=0.1 + SupCon | 3/7 | -0.0010 | +0.0265 | +0.0332 | fail |
 
 The repeated hard case is COX2. Most variants improve MUTAG, ENZYMES, BZR,
 and often IMDB-BINARY/DHFR, but COX2 remains negative on seed 20260818.
+
+## COX2 Targeted Search
+
+COX2-only full runs on seed 20260818 were used only to locate feasible
+hyperparameter regions; they are not final results by themselves.
+
+| COX2 Variant | Delta vs paired control | Validation delta |
+|---|---:|---:|
+| projected weight 0, tiny hard only | -0.0086 | -0.0000 |
+| w=0.0003 ratio=0.1 | -0.0000 | -0.0022 |
+| w=0.0005 ratio=0.1 | -0.0000 | -0.0001 |
+| w=0.0007 ratio=0.1 | -0.0108 | +0.0021 |
+| w=0.0005 no hard_noise | -0.0129 | +0.0021 |
+| w=0.0005 ratio=0.15 | -0.0150 | -0.0065 |
+| w=0.0005 ratio=0.1 suppression=0.5 | -0.0130 | -0.0043 |
+| w=0.0005 ratio=0.1 hard_noise=0.0005 | -0.0023 | -0.0065 |
+| w=0.0005 ratio=0.1 late warmup 25 | -0.0129 | -0.0022 |
+| reliable negative separation | -0.0193 | -0.0022 |
+| supervised SupCon | -0.0065 | -0.0022 |
+
+The least bad COX2 region is very weak mixed regularization with
+`projected_negative_weight` 0.0003-0.0005 and `negative_noise_max_ratio=0.1`.
+It roughly ties control, but has not produced a clear positive COX2 delta.
+
+## Debiased Negative Uniformity
+
+A new `debiased_negative_uniformity` loss was implemented. It uses WL/context
+affinity as a false-negative risk estimate and downweights structurally similar
+cross-label pairs inside the negative-uniformity logsumexp term.
+
+Seed 20260818 paired full results:
+
+| Variant | Positive | Mean Delta | Gain Sum | Loss Sum | Outcome |
+|---|---:|---:|---:|---:|---|
+| debiased uniformity only, w=0.0018 | 3/7 | +0.0000 | +0.0254 | +0.0252 | fail |
+| prototype + debiased uniformity + tiny hard, w=0.0018 | 4/7 | +0.0063 | +0.0860 | +0.0422 | fail |
+| prototype + debiased uniformity, no hard_noise, w=0.0018 | 3/7 | +0.0020 | +0.0307 | +0.0169 | fail |
+
+Debiasing improved the seed 20260818 mean over the original w=0.0018 standard
+mixed run, but it still did not reach the strict criterion. COX2 and DHFR
+remain the main negative rows.
 
 ## Current Best But Not Final
 

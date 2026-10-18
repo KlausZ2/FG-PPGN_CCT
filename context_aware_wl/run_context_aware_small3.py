@@ -168,6 +168,7 @@ def make_train_args(args: argparse.Namespace, preset: dict, node_label_mask_name
         affinity_hidden_dim=args.affinity_hidden_dim,
         affinity_mode="fixed",
         affinity_supervision_weight=0.0,
+        learn_order_scalars=True,
         batch_size=args.batch_size,
         contrastive_tau=args.contrastive_tau,
         contrastive_weight=args.contrastive_weight,
@@ -321,6 +322,91 @@ def scale_context_dot(dot: torch.Tensor, *, scale: str) -> tuple[torch.Tensor, d
     return kernel, info
 
 
+PAIRWISE_COLOR_KERNELS = (
+    "graph_sum",
+    "pair_linear",
+    "pair_shifted_linear",
+    "pair_shifted_quadratic",
+    "pair_squared",
+)
+
+
+def pairwise_color_dot_kernel(
+    graph_tokens: list[torch.Tensor],
+    graph_weights: list[torch.Tensor],
+    *,
+    mode: str,
+) -> tuple[torch.Tensor, dict]:
+    """Aggregate a processed dot product over every cross-graph color pair.
+
+    The implementation uses exact finite-dimensional feature maps instead of
+    materializing each potentially huge color-pair matrix.  If ``p_G(c)`` is
+    a color weight and each ``z_G(c)`` is unit normalized, the returned matrix
+    is the self-kernel-normalized version of
+
+      sum_{c in G, d in H} p_G(c) p_H(d) f(z_G(c)^T z_H(d)).
+
+    This is algebraically identical to explicit all-pairs evaluation for every
+    supported ``mode``.
+    """
+    if mode not in PAIRWISE_COLOR_KERNELS or mode == "graph_sum":
+        raise ValueError(
+            f"pairwise color-dot mode must be one of {PAIRWISE_COLOR_KERNELS[1:]}; got {mode!r}"
+        )
+    if len(graph_tokens) != len(graph_weights):
+        raise ValueError("graph token and weight lists must have equal length")
+    if not graph_tokens:
+        raise ValueError("cannot build a pairwise color kernel without graphs")
+
+    dim = int(graph_tokens[0].size(1))
+    representations: list[torch.Tensor] = []
+    for tokens, weights in zip(graph_tokens, graph_weights):
+        if tokens.ndim != 2 or int(tokens.size(1)) != dim:
+            raise ValueError("all graph token matrices must have shape [num_colors, dim]")
+        if weights.ndim != 1 or int(weights.numel()) != int(tokens.size(0)):
+            raise ValueError("each color-weight vector must align with its graph token matrix")
+        weights = weights.to(dtype=tokens.dtype, device=tokens.device)
+        mass = weights.sum().reshape(1)
+        first = torch.sum(weights.unsqueeze(1) * tokens, dim=0)
+        if mode == "pair_linear":
+            representation = first
+        elif mode == "pair_shifted_linear":
+            # A global factor 1/sqrt(2) cancels during self normalization.
+            representation = torch.cat([first, mass], dim=0)
+        else:
+            weighted_tokens = tokens * weights.clamp_min(0.0).sqrt().unsqueeze(1)
+            second = torch.matmul(weighted_tokens.t(), weighted_tokens).reshape(-1)
+            if mode == "pair_shifted_quadratic":
+                # Feature map for (1 + dot)^2 / 4.  The common 1/2 factor
+                # cancels during self normalization.
+                representation = torch.cat([second, math.sqrt(2.0) * first, mass], dim=0)
+            else:  # pair_squared
+                representation = second
+        representations.append(representation)
+
+    stacked = torch.stack(representations, dim=0)
+    stacked = F.normalize(stacked, dim=-1, eps=1.0e-12)
+    kernel = torch.matmul(stacked, stacked.t()).clamp(-1.0, 1.0)
+    kernel = (kernel + kernel.t()) * 0.5
+    if mode != "pair_linear":
+        kernel = kernel.clamp(0.0, 1.0)
+    kernel.fill_diagonal_(1.0)
+    formulas = {
+        "pair_linear": "f(s)=s",
+        "pair_shifted_linear": "f(s)=(1+s)/2",
+        "pair_shifted_quadratic": "f(s)=((1+s)/2)^2",
+        "pair_squared": "f(s)=s^2",
+    }
+    return kernel, {
+        "mode": mode,
+        "pair_transform": formulas[mode],
+        "aggregation": "sum_cd weight_G(c)*weight_H(d)*f(dot(z_G(c),z_H(d)))",
+        "normalization": "K(G,H)/sqrt(K(G,G)*K(H,H))",
+        "implementation": "exact finite-dimensional first/second-moment feature map",
+        "feature_dim": int(stacked.size(1)),
+    }
+
+
 def context_aware_wl_kernel_from_features(
     features: list[dict[tuple[int, int], int]],
     *,
@@ -337,6 +423,7 @@ def context_aware_wl_kernel_from_features(
     seed: int,
     device: torch.device,
     init_mode: str,
+    color_pair_kernel: str = "graph_sum",
 ) -> tuple[np.ndarray, np.ndarray, dict]:
     graph_ids, graph_weights, total_counts, color_keys = index_wl_feature_counts(features)
     num_graphs = len(features)
@@ -390,11 +477,20 @@ def context_aware_wl_kernel_from_features(
     idf_t = torch.tensor(idf, dtype=torch.float32, device=device)
     color_freq_t = torch.tensor(color_freq, dtype=torch.float32, device=device)
 
+    if color_pair_kernel not in PAIRWISE_COLOR_KERNELS:
+        raise ValueError(
+            f"unknown color-pair kernel {color_pair_kernel!r}; available={PAIRWISE_COLOR_KERNELS}"
+        )
     graph_repr = torch.zeros((num_graphs, dim), dtype=torch.float32, device=device)
+    graph_tokens: list[torch.Tensor] = []
+    graph_token_weights: list[torch.Tensor] = []
     max_count = max(1.0, max((float(np.max(weights)) if weights.size else 0.0) for weights in graph_weights))
     log_count_denom = math.log1p(max_count)
     for graph_idx, (ids_np, weights_np) in enumerate(zip(graph_ids, graph_weights)):
         if ids_np.size == 0:
+            if color_pair_kernel != "graph_sum":
+                graph_tokens.append(torch.empty((0, dim), dtype=torch.float32, device=device))
+                graph_token_weights.append(torch.empty((0,), dtype=torch.float32, device=device))
             continue
         ids = torch.tensor(ids_np, dtype=torch.long, device=device)
         weights = torch.tensor(weights_np, dtype=torch.float32, device=device)
@@ -436,10 +532,32 @@ def context_aware_wl_kernel_from_features(
         if abs(float(variant.count_power) - 1.0) > 1.0e-12:
             row_weights = row_weights.clamp_min(1.0e-12).pow(float(variant.count_power))
         graph_repr[graph_idx] = (row_weights.unsqueeze(1) * token).sum(dim=0)
+        if color_pair_kernel != "graph_sum":
+            graph_tokens.append(token)
+            graph_token_weights.append(row_weights)
 
     graph_repr = F.normalize(graph_repr, dim=-1, eps=1.0e-12)
-    context_dot = torch.matmul(graph_repr, graph_repr.t()).clamp(-1.0, 1.0)
-    context_kernel, scale_info = scale_context_dot(context_dot, scale=variant.scale)
+    graph_sum_dot = torch.matmul(graph_repr, graph_repr.t()).clamp(-1.0, 1.0)
+    if color_pair_kernel == "graph_sum":
+        context_dot = graph_sum_dot
+        context_kernel, scale_info = scale_context_dot(context_dot, scale=variant.scale)
+    else:
+        context_dot, pair_info = pairwise_color_dot_kernel(
+            graph_tokens,
+            graph_token_weights,
+            mode=color_pair_kernel,
+        )
+        if color_pair_kernel == "pair_linear":
+            # This path is an explicit algebraic check of the existing
+            # weighted-sum implementation, including its final scale.
+            context_kernel, scale_info = scale_context_dot(context_dot, scale=variant.scale)
+        else:
+            context_kernel = context_dot.clone()
+            scale_info = {
+                "scale": "pairwise_self_normalized",
+                "threshold_tau": math.nan,
+                **pair_info,
+            }
 
     old_soft_kernel = None
     if variant.old_soft_blend > 0:
@@ -466,10 +584,15 @@ def context_aware_wl_kernel_from_features(
         "count_power": float(variant.count_power),
         "old_soft_blend": float(variant.old_soft_blend),
         "scale": variant.scale,
+        "color_pair_kernel": color_pair_kernel,
         "context_scale": scale_info,
         "base_metadata": base_metadata,
         "graph_embedding": "s_G = normalize(sum_c w_G(c) normalize(e_c + lambda ctx_{G,-c} + rho scalar(c,G)))",
-        "match_score": "K(G,H)=sum_c,d w_G(c)w_H(d) z_{c,G}^T z_{d,H} after graph-level normalization",
+        "match_score": (
+            "K(G,H)=self_normalize(sum_c,d w_G(c)w_H(d) f(z_{c,G}^T z_{d,H}))"
+            if color_pair_kernel != "graph_sum"
+            else "K(G,H)=sum_c,d w_G(c)w_H(d) z_{c,G}^T z_{d,H} after graph-level normalization"
+        ),
         "graph_feature_nnz": int(sum(ids.size for ids in graph_ids)),
         "color_round_max": float(max_round),
         "mean_idf": float(np.mean(idf)) if idf.size else math.nan,

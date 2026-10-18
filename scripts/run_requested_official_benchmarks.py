@@ -21,6 +21,10 @@ import torch
 DEFAULT_DATASETS = ["MUTAG", "PTC_MR", "ENZYMES", "IMDB-BINARY", "BZR", "COX2", "DHFR"]
 DEFAULT_MODELS = ["graphcl", "html", "simgrace", "ngnn", "esan"]
 FLOAT_PAIR_RE = re.compile(r"^\s*([0-9]*\.?[0-9]+)\s+([0-9]*\.?[0-9]+)\s*$")
+SSL_RESULT_RE = re.compile(
+    r"^EVAL_RESULT\s+val=([0-9]*\.?[0-9]+)\s+"
+    r"test=([0-9]*\.?[0-9]+)\s+test_std=([0-9]*\.?[0-9]+)\s*$"
+)
 NGNN_RE = re.compile(r"Best result -\s*([0-9]*\.?[0-9]+)\s*(?:±|\+/-)\s*([0-9]*\.?[0-9]+)")
 
 
@@ -57,15 +61,22 @@ def run_cmd(cmd: list[str], cwd: Path, env: dict[str, str], log_path: Path) -> i
     return int(proc.returncode)
 
 
-def parse_ssl_log(log_path: Path) -> tuple[float | None, float | None]:
+def parse_ssl_log(log_path: Path) -> tuple[float | None, float | None, float | None]:
     val = None
     test = None
+    std = None
     for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        result_match = SSL_RESULT_RE.match(line)
+        if result_match:
+            val = float(result_match.group(1))
+            test = float(result_match.group(2))
+            std = float(result_match.group(3))
+            continue
         match = FLOAT_PAIR_RE.match(line)
         if match:
             val = float(match.group(1))
             test = float(match.group(2))
-    return val, test
+    return val, test, std
 
 
 def parse_ngnn_log(log_path: Path) -> tuple[float | None, float | None]:
@@ -88,7 +99,17 @@ def parse_esan_file(path: Path) -> tuple[float | None, float | None, float | Non
         if value is None:
             return None
         return float(value.item() if hasattr(value, "item") else value)
-    return as_float(val), as_float(test), as_float(std)
+    val = as_float(val)
+    test = as_float(test)
+    std = as_float(std)
+
+    # For TU datasets ESAN deliberately evaluates each held-out fold through
+    # the "Val" curve and writes 300 as a sentinel in the "Test" curve.
+    # Report the held-out 10-fold metric rather than that sentinel.
+    if test is None or not 0.0 <= test <= 1.0:
+        test = val
+        std = as_float(result.get("Val std"))
+    return val, test, std
 
 
 def make_task_command(model: str, dataset: str, args: argparse.Namespace, out_dir: Path) -> tuple[list[str], Path, str, int, Path | None]:
@@ -192,6 +213,8 @@ def make_task_command(model: str, dataset: str, args: argparse.Namespace, out_di
             args.esan_model,
             "--policy",
             args.esan_policy,
+            "--num_hops",
+            str(args.esan_num_hops),
             "--num_layer",
             str(args.esan_layers),
             "--emb_dim",
@@ -214,10 +237,21 @@ def make_task_command(model: str, dataset: str, args: argparse.Namespace, out_di
             str(args.esan_dropout),
             "--channels",
             args.esan_channels,
+            "--fraction",
+            str(args.esan_fraction),
             "--filename",
             str(result_file.resolve()),
         ]
-        protocol = "official ESAN DSS edge-deleted TU script; 10-fold CV from repo"
+        sampling_note = "" if args.esan_fraction == 1.0 else f"; subgraph fraction={args.esan_fraction:g}"
+        hop_note = (
+            f"({args.esan_num_hops}-hop)"
+            if args.esan_policy in {"ego_nets", "ego_nets_plus"}
+            else ""
+        )
+        protocol = (
+            f"official ESAN DSS {args.esan_policy.replace('_', '-')}{hop_note} TU script; "
+            f"10-fold CV from repo{sampling_note}"
+        )
         epochs = args.epochs
     else:
         raise ValueError(f"unsupported official model: {model}")
@@ -278,7 +312,7 @@ def run_one(model: str, dataset: str, cuda_id: str, args: argparse.Namespace, ou
     test = None
     std = None
     if model in {"graphcl", "html", "simgrace"}:
-        val, test = parse_ssl_log(log_path)
+        val, test, std = parse_ssl_log(log_path)
     elif model == "ngnn":
         test, std = parse_ngnn_log(log_path)
     elif model == "esan" and result_file is not None:
@@ -370,6 +404,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--ngnn-layers", type=int, default=4)
     parser.add_argument("--ngnn-hidden", type=int, default=32)
     parser.add_argument("--esan-policy", default="edge_deleted")
+    parser.add_argument("--esan-num-hops", type=int, default=2)
     parser.add_argument("--esan-model", default="dss")
     parser.add_argument("--esan-gnn-type", default="originalgin")
     parser.add_argument("--esan-layers", type=int, default=4)
@@ -377,6 +412,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--esan-channels", default="64-64")
     parser.add_argument("--esan-lr", type=float, default=0.001)
     parser.add_argument("--esan-dropout", type=float, default=0.0)
+    parser.add_argument("--esan-fraction", type=float, default=1.0)
     args = parser.parse_args()
     if not args.run_name:
         args.run_name = "requested_official_models_" + time.strftime("%Y%m%d_%H%M%S")
@@ -384,6 +420,10 @@ def parse_args() -> argparse.Namespace:
     unknown = sorted(set(args.models) - set(DEFAULT_MODELS))
     if unknown:
         raise ValueError(f"unknown official models: {unknown}; available={DEFAULT_MODELS}")
+    if not 0.0 < args.esan_fraction <= 1.0:
+        raise ValueError("--esan-fraction must be in (0, 1]")
+    if args.esan_num_hops < 1:
+        raise ValueError("--esan-num-hops must be positive")
     return args
 
 

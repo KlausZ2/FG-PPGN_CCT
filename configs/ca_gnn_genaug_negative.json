@@ -1,0 +1,38 @@
+{
+  "BZR": {
+    "semantic_negative_mix": 0.0,
+    "node_add_max_wl_anchors_per_batch": 0
+  },
+  "COX2": {
+    "semantic_negative_mix": 0.25,
+    "node_add_max_wl_anchors_per_batch": 0
+  },
+  "DHFR": {
+    "semantic_negative_mix": 0.5,
+    "node_add_max_wl_anchors_per_batch": 0
+  },
+  "ENZYMES": {
+    "semantic_negative_mix": 0.5,
+    "node_add_max_wl_anchors_per_batch": 8
+  },
+  "IMDB-BINARY": {
+    "semantic_negative_mix": 0.75,
+    "node_add_max_wl_anchors_per_batch": 8
+  },
+  "MUTAG": {
+    "semantic_negative_mix": 0.1,
+    "node_add_max_wl_anchors_per_batch": 0
+  },
+  "PTC_MR": {
+    "semantic_negative_mix": 0.5,
+    "node_add_max_wl_anchors_per_batch": 0
+  },
+  "PROTEINS": {
+    "semantic_negative_mix": 0.5,
+    "node_add_max_wl_anchors_per_batch": 4
+  },
+  "NCI1": {
+    "semantic_negative_mix": 0.5,
+    "node_add_max_wl_anchors_per_batch": 1
+  }
+}

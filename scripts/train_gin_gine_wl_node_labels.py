@@ -42,6 +42,14 @@ from torch_geometric.nn import (
 )
 from torch_geometric.utils import degree
 
+from disagreement_augmentation import disagreement_augmentation_loss
+from node_addition_hard_negatives import (
+    build_class_pair_wl_separability,
+    build_node_label_sampling_table,
+    compute_validation_gradient_reference,
+    cross_class_node_addition_hard_negative_loss,
+    node_addition_hard_negative_loss,
+)
 from run_recent_gnn_datasets import kernel_from_features
 
 
@@ -679,7 +687,11 @@ def wl1_features(graphs: list[dict], h: int) -> list[dict[tuple[int, int], int]]
     return [dict(feature) for feature in features]
 
 
-def initial_wl2_colors(graphs: list[dict]) -> list[dict[tuple[int, int], int]]:
+def initial_wl2_colors(
+    graphs: list[dict], pair_mode: str = "ordered"
+) -> list[dict[tuple[int, int], int]]:
+    if pair_mode not in {"ordered", "unordered"}:
+        raise ValueError(f"unknown 2-WL pair mode: {pair_mode}")
     mapping = {}
     colors = []
     for graph in graphs:
@@ -688,14 +700,29 @@ def initial_wl2_colors(graphs: list[dict]) -> list[dict[tuple[int, int], int]]:
         for u in graph_nodes(graph):
             neigh = set(graph["adj"][u])
             for v in graph_nodes(graph):
-                signature = (labels[u], labels[v], u == v, v in neigh)
+                if pair_mode == "unordered" and v < u:
+                    continue
+                endpoints = (labels[u], labels[v])
+                if pair_mode == "unordered":
+                    endpoints = tuple(sorted(endpoints))
+                signature = (*endpoints, u == v, v in neigh)
                 graph_colors[(u, v)] = compress_one(signature, mapping)
         colors.append(graph_colors)
     return colors
 
 
-def wl2_features(graphs: list[dict], h: int) -> list[dict[tuple[int, int], int]]:
-    colors = initial_wl2_colors(graphs)
+def wl2_features(
+    graphs: list[dict], h: int, pair_mode: str = "ordered"
+) -> list[dict[tuple[int, int], int]]:
+    """Pair-color histograms, including diagonal pairs at every round.
+
+    Unordered mode counts each {u,v} once and symmetrizes both endpoint labels
+    and each joint replacement message {c({u,w}), c({w,v})}. Merely retaining
+    the upper triangle of ordered colors would depend on vertex numbering.
+    """
+    if pair_mode == "unordered":
+        return wl2_unordered_features(graphs, h)
+    colors = initial_wl2_colors(graphs, pair_mode=pair_mode)
     features = []
     for graph_colors in colors:
         feature = Counter()
@@ -719,6 +746,36 @@ def wl2_features(graphs: list[dict], h: int) -> list[dict[tuple[int, int], int]]
         for idx, graph_colors in enumerate(colors):
             for color, count in Counter(graph_colors.values()).items():
                 features[idx][(t, color)] += count
+    return [dict(feature) for feature in features]
+
+
+def wl2_unordered_features(graphs: list[dict], h: int) -> list[dict[tuple[int, int], int]]:
+    colors = initial_wl2_colors(graphs, pair_mode="unordered")
+    features = [Counter({(0, c): n for c, n in Counter(row.values()).items()}) for row in colors]
+    for t in range(1, h + 1):
+        # One radix across the entire graph collection encodes color pairs
+        # injectively; NumPy computes the same multiset counts as Counter.
+        radix = 1 + max((c for row in colors for c in row.values()), default=0)
+        mapping = {}
+        new_colors = []
+        for graph, graph_colors in zip(graphs, colors):
+            nodes = graph_nodes(graph)
+            indices = {node: idx for idx, node in enumerate(nodes)}
+            matrix = np.empty((len(nodes), len(nodes)), dtype=np.int64)
+            for (u, v), color in graph_colors.items():
+                i, j = indices[u], indices[v]
+                matrix[i, j] = matrix[j, i] = color
+            next_colors = {}
+            for i, u in enumerate(nodes):
+                for j in range(i, len(nodes)):
+                    messages = np.minimum(matrix[i], matrix[j]) * radix + np.maximum(matrix[i], matrix[j])
+                    values, counts = np.unique(messages, return_counts=True)
+                    signature = (int(matrix[i, j]), tuple(zip(values.tolist(), counts.tolist())))
+                    next_colors[(u, nodes[j])] = compress_one(signature, mapping)
+            new_colors.append(next_colors)
+        colors = new_colors
+        for idx, graph_colors in enumerate(colors):
+            features[idx].update({(t, c): n for c, n in Counter(graph_colors.values()).items()})
     return [dict(feature) for feature in features]
 
 
@@ -1205,6 +1262,7 @@ class WLContrastiveLoss(nn.Module):
         hard_logit_boost: float,
         hard_margin: float,
         hard_margin_weight: float,
+        learn_order_scalars: bool = False,
         negative_schemes: Iterable[str] | None = None,
         negative_noise_std: float = 0.05,
         negative_noise_samples: int = 1,
@@ -1231,6 +1289,16 @@ class WLContrastiveLoss(nn.Module):
         reliable_prototype_temperature: float = 0.2,
         anchor_gate_temperature: float = 0.1,
         negative_anchor_budget: float = 0.05,
+        semantic_negative_k: int = 4,
+        semantic_negative_bandwidth: float = 0.5,
+        semantic_negative_max_overshoot: float = 0.0,
+        semantic_negative_mix: float = 0.5,
+        semantic_negative_temperature: float = 0.2,
+        semantic_logit_margin: float = 0.2,
+        semantic_negative_std_scale: float = 1.0,
+        semantic_negative_min_gap: float = 0.0,
+        semantic_bridge_alpha: float = 0.75,
+        semantic_positive_quantile: float = 0.25,
     ) -> None:
         super().__init__()
         self.register_buffer("kernels", kernels.float())
@@ -1251,6 +1319,23 @@ class WLContrastiveLoss(nn.Module):
         self.hard_logit_boost = hard_logit_boost
         self.hard_margin = hard_margin
         self.hard_margin_weight = hard_margin_weight
+        self.learn_order_scalars = bool(learn_order_scalars)
+        if self.learn_order_scalars and affinity_mode != "fixed":
+            raise ValueError("learned WL order scalars require fixed affinity mode")
+        if class_scalers.ndim != 2 or class_scalers.size(1) != kernels.size(0):
+            raise ValueError(
+                "class_scalers must have one column per WL kernel: "
+                f"got {tuple(class_scalers.shape)} for {int(kernels.size(0))} kernels"
+            )
+        if self.learn_order_scalars:
+            # Independent sigmoid parameters keep each scalar in [0, 1]
+            # without forcing the two WL orders to sum to one. Zero logits give
+            # the neutral 0.5/0.5 initialization for the two-order CA profile.
+            self.order_scalar_logits = nn.Parameter(
+                torch.zeros(int(kernels.size(0)), dtype=torch.float, device=kernels.device)
+            )
+        else:
+            self.register_parameter("order_scalar_logits", None)
         self.negative_schemes = {str(item).lower() for item in (negative_schemes or [])}
         self.negative_noise_std = float(negative_noise_std)
         self.negative_noise_samples = max(1, int(negative_noise_samples))
@@ -1277,6 +1362,28 @@ class WLContrastiveLoss(nn.Module):
         self.reliable_prototype_temperature = max(1.0e-6, float(reliable_prototype_temperature))
         self.anchor_gate_temperature = max(1.0e-6, float(anchor_gate_temperature))
         self.negative_anchor_budget = max(0.0, float(negative_anchor_budget))
+        self.semantic_negative_k = max(1, int(semantic_negative_k))
+        self.semantic_negative_bandwidth = max(0.0, float(semantic_negative_bandwidth))
+        self.semantic_negative_max_overshoot = max(0.0, float(semantic_negative_max_overshoot))
+        self.semantic_negative_mix = min(1.0, max(0.0, float(semantic_negative_mix)))
+        self.semantic_negative_temperature = max(1.0e-6, float(semantic_negative_temperature))
+        self.semantic_logit_margin = max(0.0, float(semantic_logit_margin))
+        self.semantic_negative_std_scale = max(0.0, float(semantic_negative_std_scale))
+        self.semantic_negative_min_gap = max(0.0, float(semantic_negative_min_gap))
+        self.semantic_bridge_alpha = min(1.0, max(0.0, float(semantic_bridge_alpha)))
+        self.semantic_positive_quantile = min(1.0, max(0.0, float(semantic_positive_quantile)))
+        self.semantic_training_progress = 0.0
+        # The semantic memory is fold-local and is populated only by examples
+        # observed through the training loader. Validation and test labels
+        # therefore never enter the queue.
+        self.register_buffer(
+            "semantic_negative_memory",
+            torch.zeros((int(kernels.size(1)), 0), dtype=torch.float, device=kernels.device),
+        )
+        self.register_buffer(
+            "semantic_negative_memory_labels",
+            torch.full((int(kernels.size(1)),), -1, dtype=torch.long, device=kernels.device),
+        )
         self.affinity_mlp: nn.Module | None = None
         if affinity_mode == "learned":
             if self.pair_features is None:
@@ -1288,6 +1395,34 @@ class WLContrastiveLoss(nn.Module):
                 nn.Dropout(affinity_dropout),
                 nn.Linear(affinity_hidden_dim, 1),
             )
+
+    def order_scalar_weights(self) -> torch.Tensor:
+        """Return the two weights learned independently by this dataset model."""
+        if self.order_scalar_logits is None:
+            return torch.ones(
+                int(self.kernels.size(0)),
+                dtype=self.class_scalers.dtype,
+                device=self.class_scalers.device,
+            )
+        return torch.sigmoid(self.order_scalar_logits)
+
+    def effective_class_scalers(self) -> torch.Tensor:
+        """Return the scaler matrix consumed by order-wise loss and node-add code."""
+        if self.order_scalar_logits is None:
+            return self.class_scalers
+        # The same two trainable scalars apply to every graph in this dataset
+        # model. Expansion preserves the existing [class, order] interface
+        # without introducing extra class-specific trainable weights.
+        return self.order_scalar_weights().view(1, -1).expand_as(self.class_scalers)
+
+    def order_scalar_metrics(self) -> dict[str, float]:
+        if self.order_scalar_logits is None:
+            return {}
+        weights = self.order_scalar_weights().detach().cpu()
+        return {
+            f"learned_order_weight_{index + 1}wl": float(weight)
+            for index, weight in enumerate(weights)
+        }
 
     def _noise_margin_loss(
         self,
@@ -1322,6 +1457,1506 @@ class WLContrastiveLoss(nn.Module):
             margin_violation = F.relu(cosine - self.hard_margin).pow(2)
             total = total + (weights * margin_violation).sum() / denom
         return total / float(self.negative_noise_samples), float(weights.detach().sum().cpu())
+
+    def _stable_hard_noise_weights(
+        self,
+        z: torch.Tensor,
+        pos_mask: torch.Tensor,
+        hard_pair_weights: torch.Tensor,
+        reliability_weights: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        metrics = {
+            "stable_filtered_hard_noise_gate_mean": 0.0,
+            "stable_filtered_hard_noise_active_anchors": 0.0,
+        }
+        weights = hard_pair_weights.float().clamp(min=0.0) * reliability_weights.float().clamp(min=0.0)
+        weights = weights.masked_fill(torch.eye(z.size(0), dtype=torch.bool, device=z.device), 0.0)
+        row_weight = weights.sum(dim=1)
+        usable = row_weight > 1.0e-12
+        if not usable.any() or not pos_mask.any():
+            return torch.zeros_like(weights), metrics
+
+        cosine = z @ z.t()
+        pos_weights = pos_mask.float()
+        pos_count = pos_weights.sum(dim=1)
+        has_pos = pos_count > 1.0e-12
+        pos_center = (cosine * pos_weights).sum(dim=1) / pos_count.clamp_min(1.0e-12)
+        neg_center = (cosine * weights).sum(dim=1) / row_weight.clamp_min(1.0e-12)
+        pos_var = ((cosine - pos_center.view(-1, 1)).pow(2) * pos_weights).sum(dim=1)
+        pos_var = pos_var / pos_count.clamp_min(1.0e-12)
+        separation_gate = torch.sigmoid((pos_center - neg_center) / self.anchor_gate_temperature)
+        stability_gate = torch.sigmoid((pos_center - pos_var - self.hard_margin) / self.anchor_gate_temperature)
+        gate = torch.where(has_pos & usable, separation_gate * stability_gate, torch.zeros_like(row_weight)).detach()
+        if self.ambiguous_negative_suppression > 0.0:
+            gate = torch.where(
+                gate >= self.ambiguous_negative_suppression,
+                gate,
+                torch.zeros_like(gate),
+            )
+        active = gate > 1.0e-12
+        if not active.any():
+            return torch.zeros_like(weights), metrics
+        metrics["stable_filtered_hard_noise_gate_mean"] = float(gate[active].detach().mean().cpu())
+        metrics["stable_filtered_hard_noise_active_anchors"] = float(active.detach().sum().cpu())
+        return weights * gate.view(-1, 1), metrics
+
+    def _contextual_semihard_weights(
+        self,
+        z: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+        hard_pair_weights: torch.Tensor,
+        reliability_weights: torch.Tensor,
+        *,
+        bandpass: bool,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Select CA-semantic, representation-semi-hard negatives per anchor.
+
+        ``hard_pair_weights`` is computed from the context-aware WL graph
+        kernels before this method is called. It therefore defines the
+        semantic candidate set and is also the primary ranking signal. The
+        current GNN cosine only retains a stable semi-hard band and breaks ties
+        inside that CA-semantic candidate set.
+
+        The band-pass variant additionally discounts extremely context-similar
+        cross-class pairs with the complementary CA reliability score. This
+        avoids over-emphasising label-boundary pairs that look nearly identical
+        under the context view.
+        """
+        prefix = "contextual_bandpass_noise" if bandpass else "contextual_semihard_noise"
+        metrics = {
+            f"{prefix}_anchors": 0.0,
+            f"{prefix}_selected_pairs": 0.0,
+            f"{prefix}_semantic_weight_mean": 0.0,
+            f"{prefix}_cosine_mean": 0.0,
+        }
+        eye = torch.eye(z.size(0), dtype=torch.bool, device=z.device)
+        semantic = hard_pair_weights.detach().float().clamp(min=0.0) * neg_mask.float()
+        semantic = semantic.masked_fill(eye, 0.0)
+        if bandpass:
+            semantic = semantic * reliability_weights.detach().float().clamp(min=0.0)
+        if semantic.sum().item() <= 1.0e-12 or not pos_mask.any():
+            return torch.zeros_like(semantic), metrics
+
+        with torch.no_grad():
+            cosine = z.detach() @ z.detach().t()
+            pos_weight = pos_mask.float()
+            pos_count = pos_weight.sum(dim=1)
+            pos_center = (cosine * pos_weight).sum(dim=1) / pos_count.clamp_min(1.0e-12)
+            lower = pos_center.view(-1, 1) - self.semantic_negative_bandwidth
+            upper = pos_center.view(-1, 1) + self.semantic_negative_max_overshoot
+            candidate = (
+                (semantic > 1.0e-12)
+                & (pos_count.view(-1, 1) > 0.0)
+                & (cosine >= lower)
+                & (cosine <= upper)
+            )
+            # Context-aware similarity remains dominant. GNN similarity only
+            # orders candidates of comparable contextual hardness.
+            representation_tie_break = torch.sigmoid((cosine - lower) / self.anchor_gate_temperature)
+            score = semantic * representation_tie_break * candidate.float()
+            k = min(self.semantic_negative_k, max(1, int(score.size(1))))
+            top_values, top_indices = torch.topk(score, k=k, dim=1)
+            selected = torch.zeros_like(score)
+            selected.scatter_(1, top_indices, top_values)
+            selected = torch.where(selected > 1.0e-12, selected, torch.zeros_like(selected))
+            selected_mask = selected > 1.0e-12
+            active = selected_mask.any(dim=1)
+            if not active.any():
+                return torch.zeros_like(selected), metrics
+            metrics[f"{prefix}_anchors"] = float(active.sum().cpu())
+            metrics[f"{prefix}_selected_pairs"] = float(selected_mask.sum().cpu())
+            metrics[f"{prefix}_semantic_weight_mean"] = float(semantic[selected_mask].mean().cpu())
+            metrics[f"{prefix}_cosine_mean"] = float(cosine[selected_mask].mean().cpu())
+        return selected, metrics
+
+    def _contextual_infonce_negative_mask(
+        self,
+        affinity: torch.Tensor,
+        neg_mask: torch.Tensor,
+        *,
+        bandpass: bool,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Sample the InfoNCE denominator using CA semantic affinity."""
+        prefix = "contextual_infonce_bandpass" if bandpass else "contextual_infonce_topk"
+        metrics = {
+            f"{prefix}_anchors": 0.0,
+            f"{prefix}_selected_pairs": 0.0,
+            f"{prefix}_affinity_mean": 0.0,
+        }
+        with torch.no_grad():
+            semantic_affinity = affinity.detach().float().clamp(0.0, 1.0)
+            if bandpass:
+                score = semantic_affinity * (1.0 - semantic_affinity)
+            else:
+                score = semantic_affinity
+            if "ambiguous_hard_filter" in self.negative_schemes and self.ambiguous_negative_suppression > 0.0:
+                score = score * (1.0 - self.ambiguous_negative_suppression * semantic_affinity)
+            score = score.masked_fill(~neg_mask, float("-inf"))
+            k = min(self.semantic_negative_k, max(1, int(score.size(1))))
+            top_values, top_indices = torch.topk(score, k=k, dim=1)
+            selected = torch.zeros_like(neg_mask)
+            selected.scatter_(1, top_indices, torch.isfinite(top_values))
+            selected &= neg_mask
+            active = selected.any(dim=1)
+            if selected.any():
+                metrics[f"{prefix}_anchors"] = float(active.sum().cpu())
+                metrics[f"{prefix}_selected_pairs"] = float(selected.sum().cpu())
+                metrics[f"{prefix}_affinity_mean"] = float(semantic_affinity[selected].mean().cpu())
+        return selected, metrics
+
+    def _contextual_positive_band_mask(
+        self,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Sample CA-semihard negatives relative to each anchor's positives."""
+        prefix = "contextual_infonce_positive_band"
+        metrics = {
+            f"{prefix}_anchors": 0.0,
+            f"{prefix}_selected_pairs": 0.0,
+            f"{prefix}_fallback_anchors": 0.0,
+            f"{prefix}_positive_center": 0.0,
+            f"{prefix}_affinity_mean": 0.0,
+        }
+        with torch.no_grad():
+            semantic_affinity = affinity.detach().float().clamp(0.0, 1.0)
+            pos_count = pos_mask.sum(dim=1)
+            positive_center = (semantic_affinity * pos_mask.float()).sum(dim=1)
+            positive_center = positive_center / pos_count.float().clamp_min(1.0)
+            lower = positive_center.view(-1, 1) - self.semantic_negative_bandwidth
+            upper = positive_center.view(-1, 1) + self.semantic_negative_max_overshoot
+            candidate = (
+                neg_mask
+                & (pos_count.view(-1, 1) > 0)
+                & (semantic_affinity >= lower)
+                & (semantic_affinity <= upper)
+            )
+            # The closest admissible negative below the positive-context center
+            # is the CA-semihard sample; representation similarity is not used.
+            score = -torch.abs(semantic_affinity - positive_center.view(-1, 1))
+            score = score.masked_fill(~candidate, float("-inf"))
+            k = min(self.semantic_negative_k, int(score.size(1)))
+            top_values, top_indices = torch.topk(score, k=k, dim=1)
+            selected = torch.zeros_like(neg_mask)
+            selected.scatter_(1, top_indices, torch.isfinite(top_values))
+            selected &= candidate
+            no_candidate = ~selected.any(dim=1)
+            fallback = no_candidate & neg_mask.any(dim=1)
+            # Preserve the ordinary denominator when the batch contains no
+            # negative in the semantic band; positive-only rows are unsafe.
+            selected = torch.where(fallback.view(-1, 1), neg_mask, selected)
+            active = selected.any(dim=1)
+            if active.any():
+                metrics[f"{prefix}_anchors"] = float(active.sum().cpu())
+                metrics[f"{prefix}_selected_pairs"] = float(selected.sum().cpu())
+                metrics[f"{prefix}_fallback_anchors"] = float(fallback.sum().cpu())
+                metrics[f"{prefix}_positive_center"] = float(positive_center[active].mean().cpu())
+                metrics[f"{prefix}_affinity_mean"] = float(semantic_affinity[selected].mean().cpu())
+        return selected, metrics
+
+    def _contextual_adaptive_band_mask(
+        self,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Sample CA-semihard negatives using anchor-local positive dispersion.
+
+        A fixed semantic band is brittle when WL affinities have very different
+        scales across datasets or anchors. This variant expands the lower edge
+        by the standard deviation of the anchor's positive affinities. If the
+        primary band is empty, it still chooses the closest context-safe
+        negatives below the upper positive boundary instead of reverting to the
+        complete (and potentially false-negative-heavy) denominator.
+        """
+        prefix = "contextual_infonce_adaptive_band"
+        metrics = {
+            f"{prefix}_anchors": 0.0,
+            f"{prefix}_selected_pairs": 0.0,
+            f"{prefix}_fallback_anchors": 0.0,
+            f"{prefix}_positive_center": 0.0,
+            f"{prefix}_positive_std": 0.0,
+            f"{prefix}_affinity_mean": 0.0,
+        }
+        with torch.no_grad():
+            semantic_affinity = affinity.detach().float().clamp(0.0, 1.0)
+            pos_float = pos_mask.float()
+            pos_count = pos_float.sum(dim=1)
+            positive_center = (semantic_affinity * pos_float).sum(dim=1)
+            positive_center = positive_center / pos_count.clamp_min(1.0)
+            positive_var = (
+                (semantic_affinity - positive_center.view(-1, 1)).pow(2) * pos_float
+            ).sum(dim=1)
+            positive_var = positive_var / pos_count.clamp_min(1.0)
+            positive_std = positive_var.clamp_min(0.0).sqrt()
+
+            adaptive_width = self.semantic_negative_bandwidth + positive_std
+            lower = positive_center.view(-1, 1) - adaptive_width.view(-1, 1)
+            upper = positive_center.view(-1, 1) + self.semantic_negative_max_overshoot
+            has_positive = pos_count.view(-1, 1) > 0
+            candidate = (
+                neg_mask
+                & has_positive
+                & (semantic_affinity >= lower)
+                & (semantic_affinity <= upper)
+            )
+            safe_candidate = neg_mask & has_positive & (semantic_affinity <= upper)
+            score = -torch.abs(semantic_affinity - positive_center.view(-1, 1))
+
+            k = min(self.semantic_negative_k, int(score.size(1)))
+            primary_score = score.masked_fill(~candidate, float("-inf"))
+            primary_values, primary_indices = torch.topk(primary_score, k=k, dim=1)
+            selected = torch.zeros_like(neg_mask)
+            selected.scatter_(1, primary_indices, torch.isfinite(primary_values))
+            selected &= candidate
+
+            fallback = ~selected.any(dim=1) & neg_mask.any(dim=1)
+            fallback_candidates = torch.where(
+                safe_candidate.any(dim=1, keepdim=True),
+                safe_candidate,
+                neg_mask,
+            )
+            fallback_score = score.masked_fill(~fallback_candidates, float("-inf"))
+            fallback_values, fallback_indices = torch.topk(fallback_score, k=k, dim=1)
+            fallback_selected = torch.zeros_like(neg_mask)
+            fallback_selected.scatter_(1, fallback_indices, torch.isfinite(fallback_values))
+            selected = torch.where(fallback.view(-1, 1), fallback_selected, selected)
+            selected &= neg_mask
+
+            active = selected.any(dim=1)
+            if active.any():
+                metrics[f"{prefix}_anchors"] = float(active.sum().cpu())
+                metrics[f"{prefix}_selected_pairs"] = float(selected.sum().cpu())
+                metrics[f"{prefix}_fallback_anchors"] = float(fallback.sum().cpu())
+                metrics[f"{prefix}_positive_center"] = float(positive_center[active].mean().cpu())
+                metrics[f"{prefix}_positive_std"] = float(positive_std[active].mean().cpu())
+                metrics[f"{prefix}_affinity_mean"] = float(semantic_affinity[selected].mean().cpu())
+        return selected, metrics
+
+    def _contextual_lcb_band_mask(
+        self,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Select semihard negatives below a positive lower-confidence bound.
+
+        The upper sampling boundary is anchor-local: positive mean minus a
+        configurable multiple of positive dispersion and a safety gap. This
+        prevents the sampler from treating negatives inside the observed
+        positive-affinity distribution as hard negatives. Empty primary bands
+        fall back to the most reliable (lowest-affinity) negatives, never to
+        the complete denominator.
+        """
+        prefix = "contextual_infonce_lcb_band"
+        metrics = {
+            f"{prefix}_anchors": 0.0,
+            f"{prefix}_selected_pairs": 0.0,
+            f"{prefix}_fallback_anchors": 0.0,
+            f"{prefix}_positive_center": 0.0,
+            f"{prefix}_positive_std": 0.0,
+            f"{prefix}_boundary": 0.0,
+            f"{prefix}_affinity_mean": 0.0,
+        }
+        with torch.no_grad():
+            semantic_affinity = affinity.detach().float().clamp(0.0, 1.0)
+            pos_float = pos_mask.float()
+            pos_count = pos_float.sum(dim=1)
+            positive_center = (semantic_affinity * pos_float).sum(dim=1)
+            positive_center = positive_center / pos_count.clamp_min(1.0)
+            positive_var = (
+                (semantic_affinity - positive_center.view(-1, 1)).pow(2) * pos_float
+            ).sum(dim=1)
+            positive_var = positive_var / pos_count.clamp_min(1.0)
+            positive_std = positive_var.clamp_min(0.0).sqrt()
+            boundary = (
+                positive_center
+                - self.semantic_negative_std_scale * positive_std
+                - self.semantic_negative_min_gap
+            ).clamp(0.0, 1.0)
+            lower = boundary.view(-1, 1) - self.semantic_negative_bandwidth
+            has_positive = pos_count.view(-1, 1) > 0
+            candidate = (
+                neg_mask
+                & has_positive
+                & (semantic_affinity >= lower)
+                & (semantic_affinity <= boundary.view(-1, 1))
+            )
+            # Primary samples are closest to the safe boundary from below.
+            primary_score = -torch.abs(semantic_affinity - boundary.view(-1, 1))
+            primary_score = primary_score.masked_fill(~candidate, float("-inf"))
+            k = min(self.semantic_negative_k, int(primary_score.size(1)))
+            primary_values, primary_indices = torch.topk(primary_score, k=k, dim=1)
+            selected = torch.zeros_like(neg_mask)
+            selected.scatter_(1, primary_indices, torch.isfinite(primary_values))
+            selected &= candidate
+
+            fallback = ~selected.any(dim=1) & neg_mask.any(dim=1)
+            # Lowest CA affinity is the safest available fallback, including
+            # rows without a same-class example in the current mini-batch.
+            fallback_score = (-semantic_affinity).masked_fill(~neg_mask, float("-inf"))
+            fallback_values, fallback_indices = torch.topk(fallback_score, k=k, dim=1)
+            fallback_selected = torch.zeros_like(neg_mask)
+            fallback_selected.scatter_(1, fallback_indices, torch.isfinite(fallback_values))
+            selected = torch.where(fallback.view(-1, 1), fallback_selected, selected)
+            selected &= neg_mask
+
+            active = selected.any(dim=1)
+            if active.any():
+                metrics[f"{prefix}_anchors"] = float(active.sum().cpu())
+                metrics[f"{prefix}_selected_pairs"] = float(selected.sum().cpu())
+                metrics[f"{prefix}_fallback_anchors"] = float(fallback.sum().cpu())
+                metrics[f"{prefix}_positive_center"] = float(positive_center[active].mean().cpu())
+                metrics[f"{prefix}_positive_std"] = float(positive_std[active].mean().cpu())
+                metrics[f"{prefix}_boundary"] = float(boundary[active].mean().cpu())
+                metrics[f"{prefix}_affinity_mean"] = float(semantic_affinity[selected].mean().cpu())
+        return selected, metrics
+
+    def _contextual_quantile_band_mask(
+        self,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Select negatives below an anchor-local positive-affinity quantile."""
+        prefix = "contextual_infonce_quantile_consistent"
+        with torch.no_grad():
+            semantic_affinity = affinity.detach().float().clamp(0.0, 1.0)
+            boundary = torch.zeros(
+                semantic_affinity.size(0),
+                dtype=semantic_affinity.dtype,
+                device=semantic_affinity.device,
+            )
+            has_positive = pos_mask.any(dim=1)
+            for row in torch.nonzero(has_positive, as_tuple=False).flatten().tolist():
+                boundary[row] = torch.quantile(
+                    semantic_affinity[row][pos_mask[row]],
+                    self.semantic_positive_quantile,
+                )
+            boundary = (boundary - self.semantic_negative_min_gap).clamp(0.0, 1.0)
+            lower = boundary.view(-1, 1) - self.semantic_negative_bandwidth
+            candidate = (
+                neg_mask
+                & has_positive.view(-1, 1)
+                & (semantic_affinity >= lower)
+                & (semantic_affinity <= boundary.view(-1, 1))
+            )
+            score = (-torch.abs(semantic_affinity - boundary.view(-1, 1))).masked_fill(
+                ~candidate,
+                float("-inf"),
+            )
+            k = min(self.semantic_negative_k, int(score.size(1)))
+            values, indices = torch.topk(score, k=k, dim=1)
+            selected = torch.zeros_like(neg_mask)
+            selected.scatter_(1, indices, torch.isfinite(values))
+            selected &= candidate
+
+            fallback = ~selected.any(dim=1) & neg_mask.any(dim=1)
+            fallback_score = (-semantic_affinity).masked_fill(~neg_mask, float("-inf"))
+            fallback_values, fallback_indices = torch.topk(fallback_score, k=k, dim=1)
+            fallback_selected = torch.zeros_like(neg_mask)
+            fallback_selected.scatter_(1, fallback_indices, torch.isfinite(fallback_values))
+            selected = torch.where(fallback.view(-1, 1), fallback_selected, selected)
+            selected &= neg_mask
+
+            active = selected.any(dim=1)
+            metrics = {
+                f"{prefix}_anchors": float(active.sum().cpu()),
+                f"{prefix}_selected_pairs": float(selected.sum().cpu()),
+                f"{prefix}_fallback_anchors": float(fallback.sum().cpu()),
+                f"{prefix}_boundary": 0.0,
+                f"{prefix}_affinity_mean": 0.0,
+            }
+            if active.any():
+                metrics[f"{prefix}_boundary"] = float(boundary[active].mean().cpu())
+                metrics[f"{prefix}_affinity_mean"] = float(semantic_affinity[selected].mean().cpu())
+        return selected, metrics
+
+    def _contextual_curriculum_band_mask(
+        self,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Move from CA-reliable to CA-semihard negatives over training.
+
+        Early epochs prefer low-affinity negatives that are unlikely to be
+        semantic false negatives. Later epochs increasingly prefer negatives
+        close to the anchor's positive-context center, while never sampling
+        above the configured upper semantic boundary when a safe candidate is
+        available. The schedule is semantic-only and independent of the GNN
+        representation being optimized.
+        """
+        prefix = "contextual_infonce_curriculum_band"
+        metrics = {
+            f"{prefix}_anchors": 0.0,
+            f"{prefix}_selected_pairs": 0.0,
+            f"{prefix}_fallback_anchors": 0.0,
+            f"{prefix}_hard_mix": 0.0,
+            f"{prefix}_affinity_mean": 0.0,
+        }
+        with torch.no_grad():
+            semantic_affinity = affinity.detach().float().clamp(0.0, 1.0)
+            pos_float = pos_mask.float()
+            pos_count = pos_float.sum(dim=1, keepdim=True)
+            positive_center = (semantic_affinity * pos_float).sum(dim=1, keepdim=True)
+            positive_center = positive_center / pos_count.clamp_min(1.0)
+            upper = positive_center + self.semantic_negative_max_overshoot
+            safe_candidate = neg_mask & (pos_count > 0) & (semantic_affinity <= upper)
+            candidates = torch.where(
+                safe_candidate.any(dim=1, keepdim=True),
+                safe_candidate,
+                neg_mask,
+            )
+
+            reliable_score = 1.0 - semantic_affinity
+            hard_scale = max(self.semantic_negative_bandwidth, 1.0e-6)
+            semihard_score = torch.exp(
+                -torch.abs(semantic_affinity - positive_center) / hard_scale
+            )
+            progress = min(1.0, max(0.0, float(self.semantic_training_progress)))
+            hard_mix = self.semantic_negative_mix * progress
+            score = (1.0 - hard_mix) * reliable_score + hard_mix * semihard_score
+            score = score.masked_fill(~candidates, float("-inf"))
+            k = min(self.semantic_negative_k, int(score.size(1)))
+            top_values, top_indices = torch.topk(score, k=k, dim=1)
+            selected = torch.zeros_like(neg_mask)
+            selected.scatter_(1, top_indices, torch.isfinite(top_values))
+            selected &= candidates
+
+            active = selected.any(dim=1)
+            fallback = active & ~safe_candidate.any(dim=1)
+            if active.any():
+                metrics[f"{prefix}_anchors"] = float(active.sum().cpu())
+                metrics[f"{prefix}_selected_pairs"] = float(selected.sum().cpu())
+                metrics[f"{prefix}_fallback_anchors"] = float(fallback.sum().cpu())
+                metrics[f"{prefix}_hard_mix"] = float(hard_mix)
+                metrics[f"{prefix}_affinity_mean"] = float(semantic_affinity[selected].mean().cpu())
+        return selected, metrics
+
+    def _contextual_adaptive_sparse_importance(
+        self,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Softly focus denominator mass on adaptive CA-semihard samples.
+
+        Unlike hard denominator masking, every ordinary negative retains a
+        nonzero floor. Selected semantic negatives receive the removed mass,
+        and each anchor's average negative weight remains one. This makes the
+        method a continuous, scale-preserving interpolation from ordinary
+        CA-GNN InfoNCE to sparse semantic negative sampling.
+        """
+        prefix = "contextual_infonce_adaptive_sparse"
+        selected, band_metrics = self._contextual_adaptive_band_mask(
+            affinity,
+            pos_mask,
+            neg_mask,
+        )
+        with torch.no_grad():
+            neg_count = neg_mask.sum(dim=1, keepdim=True).float()
+            selected_count = selected.sum(dim=1, keepdim=True).float()
+            focused = selected.float() * neg_count / selected_count.clamp_min(1.0)
+            focused = torch.where(selected_count > 0, focused, neg_mask.float())
+            importance = (1.0 - self.semantic_negative_mix) + self.semantic_negative_mix * focused
+            importance = torch.where(neg_mask, importance.clamp_min(1.0e-6), torch.ones_like(importance))
+            metrics = {
+                f"{prefix}_pairs": float(neg_mask.sum().cpu()),
+                f"{prefix}_selected_pairs": float(selected.sum().cpu()),
+                f"{prefix}_weight_min": 0.0,
+                f"{prefix}_weight_max": 0.0,
+                f"{prefix}_fallback_anchors": band_metrics[
+                    "contextual_infonce_adaptive_band_fallback_anchors"
+                ],
+            }
+            if neg_mask.any():
+                metrics[f"{prefix}_weight_min"] = float(importance[neg_mask].min().cpu())
+                metrics[f"{prefix}_weight_max"] = float(importance[neg_mask].max().cpu())
+        return importance, metrics
+
+    def _contextual_lcb_sparse_importance(
+        self,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Smooth, scale-preserving focus on LCB-safe semantic negatives."""
+        prefix = "contextual_infonce_lcb_sparse"
+        selected, band_metrics = self._contextual_lcb_band_mask(
+            affinity,
+            pos_mask,
+            neg_mask,
+        )
+        with torch.no_grad():
+            neg_count = neg_mask.sum(dim=1, keepdim=True).float()
+            selected_count = selected.sum(dim=1, keepdim=True).float()
+            focused = selected.float() * neg_count / selected_count.clamp_min(1.0)
+            focused = torch.where(selected_count > 0, focused, neg_mask.float())
+            importance = (1.0 - self.semantic_negative_mix) + self.semantic_negative_mix * focused
+            importance = torch.where(
+                neg_mask,
+                importance.clamp_min(1.0e-6),
+                torch.ones_like(importance),
+            )
+            metrics = {
+                f"{prefix}_pairs": float(neg_mask.sum().cpu()),
+                f"{prefix}_selected_pairs": float(selected.sum().cpu()),
+                f"{prefix}_weight_min": 0.0,
+                f"{prefix}_weight_max": 0.0,
+                f"{prefix}_fallback_anchors": band_metrics[
+                    "contextual_infonce_lcb_band_fallback_anchors"
+                ],
+            }
+            if neg_mask.any():
+                metrics[f"{prefix}_weight_min"] = float(importance[neg_mask].min().cpu())
+                metrics[f"{prefix}_weight_max"] = float(importance[neg_mask].max().cpu())
+        return importance, metrics
+
+    def _contextual_lcb_kernel_importance(
+        self,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Continuously weight negatives below a positive LCB boundary.
+
+        Hard top-k selection can change discontinuously when CA affinities are
+        close. This variant gives every safe negative a boundary-proximity
+        kernel weight, suppresses negatives above the LCB with a configurable
+        floor, and normalizes each row to preserve ordinary InfoNCE denominator
+        mass. Rows without a safe candidate fall back to a smooth preference
+        for low-affinity, reliable negatives.
+        """
+        prefix = "contextual_infonce_lcb_kernel_consistent"
+        with torch.no_grad():
+            semantic_affinity = affinity.detach().float().clamp(0.0, 1.0)
+            pos_float = pos_mask.float()
+            pos_count = pos_float.sum(dim=1, keepdim=True)
+            positive_center = (semantic_affinity * pos_float).sum(dim=1, keepdim=True)
+            positive_center = positive_center / pos_count.clamp_min(1.0)
+            positive_var = (
+                (semantic_affinity - positive_center).pow(2) * pos_float
+            ).sum(dim=1, keepdim=True) / pos_count.clamp_min(1.0)
+            positive_std = positive_var.clamp_min(0.0).sqrt()
+            boundary = (
+                positive_center
+                - self.semantic_negative_std_scale * positive_std
+                - self.semantic_negative_min_gap
+            ).clamp(0.0, 1.0)
+            safe = neg_mask & (pos_count > 0) & (semantic_affinity <= boundary)
+            scale = max(self.semantic_negative_bandwidth, 1.0e-6)
+            safe_kernel = torch.exp(-(boundary - semantic_affinity).clamp_min(0.0) / scale)
+            safe_kernel = safe_kernel * safe.float()
+            reliable_kernel = torch.exp(-semantic_affinity / scale) * neg_mask.float()
+            has_safe = safe.any(dim=1, keepdim=True)
+            kernel = torch.where(has_safe, safe_kernel, reliable_kernel)
+            neg_count = neg_mask.sum(dim=1, keepdim=True).float()
+            focused = kernel * neg_count / kernel.sum(dim=1, keepdim=True).clamp_min(1.0e-12)
+            focused = torch.where(neg_count > 0, focused, torch.ones_like(focused))
+            importance = (1.0 - self.semantic_negative_mix) + self.semantic_negative_mix * focused
+            importance = torch.where(
+                neg_mask,
+                importance.clamp_min(1.0e-6),
+                torch.ones_like(importance),
+            )
+            metrics = {
+                f"{prefix}_pairs": float(neg_mask.sum().cpu()),
+                f"{prefix}_safe_pairs": float(safe.sum().cpu()),
+                f"{prefix}_fallback_anchors": float(
+                    ((~has_safe.squeeze(1)) & neg_mask.any(dim=1)).sum().cpu()
+                ),
+                f"{prefix}_boundary": 0.0,
+                f"{prefix}_weight_min": 0.0,
+                f"{prefix}_weight_max": 0.0,
+            }
+            active = neg_mask.any(dim=1)
+            if active.any():
+                metrics[f"{prefix}_boundary"] = float(boundary[active].mean().cpu())
+            if neg_mask.any():
+                metrics[f"{prefix}_weight_min"] = float(importance[neg_mask].min().cpu())
+                metrics[f"{prefix}_weight_max"] = float(importance[neg_mask].max().cpu())
+        return importance, metrics
+
+    def _contextual_semantic_triplet_loss(
+        self,
+        z: torch.Tensor,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Contrast positive context against CA-sampled semantic negatives."""
+        prefix = "contextual_semantic_triplet"
+        selected, band_metrics = self._contextual_adaptive_band_mask(
+            affinity,
+            pos_mask,
+            neg_mask,
+        )
+        cosine = z @ z.t()
+        pos_count = pos_mask.sum(dim=1).float()
+        neg_count = selected.sum(dim=1).float()
+        positive_similarity = (cosine * pos_mask.float()).sum(dim=1) / pos_count.clamp_min(1.0)
+        negative_similarity = (cosine * selected.float()).sum(dim=1) / neg_count.clamp_min(1.0)
+        usable = (pos_count > 0) & (neg_count > 0)
+        if not usable.any():
+            return zero, {
+                f"{prefix}_anchors": 0.0,
+                f"{prefix}_selected_pairs": 0.0,
+                f"{prefix}_loss": 0.0,
+            }
+        per_anchor = F.relu(
+            negative_similarity - positive_similarity + self.semantic_negative_temperature
+        )
+        loss = per_anchor[usable].mean()
+        metrics = {
+            f"{prefix}_anchors": float(usable.sum().detach().cpu()),
+            f"{prefix}_selected_pairs": float(selected.sum().detach().cpu()),
+            f"{prefix}_loss": float(loss.detach().cpu()),
+            f"{prefix}_positive_similarity": float(positive_similarity[usable].mean().detach().cpu()),
+            f"{prefix}_negative_similarity": float(negative_similarity[usable].mean().detach().cpu()),
+            f"{prefix}_fallback_anchors": band_metrics[
+                "contextual_infonce_adaptive_band_fallback_anchors"
+            ],
+        }
+        return loss, metrics
+
+    def _contextual_semantic_mixup_nce_loss(
+        self,
+        z: torch.Tensor,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+        zero: torch.Tensor,
+        *,
+        stop_gradient: bool = False,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Create CA-semihard synthetic negatives for a binary InfoNCE term.
+
+        Two negatives are selected only through the context-aware affinity and
+        mixed in representation space.  The synthetic sample is contrasted
+        against the anchor's positive center; no test labels, validation
+        labels, or representation-based mining enter the sampler.
+        """
+        prefix = (
+            "contextual_semantic_stopgrad_mixup_nce"
+            if stop_gradient
+            else "contextual_semantic_mixup_nce"
+        )
+        selected, band_metrics = self._contextual_adaptive_band_mask(
+            affinity,
+            pos_mask,
+            neg_mask,
+        )
+        selected_count = selected.sum(dim=1)
+        usable = (selected_count >= 2) & pos_mask.any(dim=1)
+        if not usable.any():
+            return zero, {
+                f"{prefix}_anchors": 0.0,
+                f"{prefix}_selected_pairs": float(selected.sum().detach().cpu()),
+                f"{prefix}_loss": 0.0,
+            }
+
+        with torch.no_grad():
+            semantic_affinity = affinity.detach().float().clamp(0.0, 1.0)
+            ranked = semantic_affinity.masked_fill(~selected, float("-inf"))
+            _, negative_indices = torch.topk(ranked, k=2, dim=1)
+        first = z[negative_indices[:, 0]]
+        second = z[negative_indices[:, 1]]
+        synthetic_negative = F.normalize(0.5 * first + 0.5 * second, dim=-1)
+        if stop_gradient:
+            synthetic_negative = synthetic_negative.detach()
+        negative_similarity = (z * synthetic_negative).sum(dim=1)
+        cosine = z @ z.t()
+        positive_count = pos_mask.sum(dim=1).float()
+        positive_similarity = (
+            (cosine * pos_mask.float()).sum(dim=1) / positive_count.clamp_min(1.0)
+        )
+        # This is binary InfoNCE: log(1 + exp((s_neg - s_pos) / tau)).
+        per_anchor = F.softplus(
+            (negative_similarity - positive_similarity) / self.semantic_negative_temperature
+        )
+        loss = per_anchor[usable].mean()
+        metrics = {
+            f"{prefix}_anchors": float(usable.sum().detach().cpu()),
+            f"{prefix}_selected_pairs": float(selected.sum().detach().cpu()),
+            f"{prefix}_loss": float(loss.detach().cpu()),
+            f"{prefix}_positive_similarity": float(positive_similarity[usable].mean().detach().cpu()),
+            f"{prefix}_negative_similarity": float(negative_similarity[usable].mean().detach().cpu()),
+            f"{prefix}_fallback_anchors": band_metrics[
+                "contextual_infonce_adaptive_band_fallback_anchors"
+            ],
+        }
+        return loss, metrics
+
+    def _contextual_semantic_bridge_mixup_nce_loss(
+        self,
+        z: torch.Tensor,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+        zero: torch.Tensor,
+        *,
+        stop_gradient: bool = False,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Mix one LCB-semihard and one reliable semantic negative.
+
+        The semihard endpoint is the closest CA negative below the positive
+        lower-confidence bound. The reliable endpoint is the lowest-affinity
+        remaining negative. Their bridge supplies a boundary-oriented
+        synthetic negative without mixing two potentially ambiguous samples.
+        """
+        prefix = (
+            "contextual_semantic_bridge_stopgrad_mixup_nce"
+            if stop_gradient
+            else "contextual_semantic_bridge_mixup_nce"
+        )
+        selected, band_metrics = self._contextual_lcb_band_mask(
+            affinity,
+            pos_mask,
+            neg_mask,
+        )
+        with torch.no_grad():
+            semantic_affinity = affinity.detach().float().clamp(0.0, 1.0)
+            semihard_score = semantic_affinity.masked_fill(~selected, float("-inf"))
+            semihard_value, semihard_index = semihard_score.max(dim=1)
+            semihard_one_hot = F.one_hot(
+                semihard_index,
+                num_classes=int(z.size(0)),
+            ).bool()
+            reliable_candidates = neg_mask & ~semihard_one_hot
+            reliable_score = (-semantic_affinity).masked_fill(
+                ~reliable_candidates,
+                float("-inf"),
+            )
+            reliable_value, reliable_index = reliable_score.max(dim=1)
+            usable = (
+                torch.isfinite(semihard_value)
+                & torch.isfinite(reliable_value)
+                & pos_mask.any(dim=1)
+            )
+        if not usable.any():
+            return zero, {
+                f"{prefix}_anchors": 0.0,
+                f"{prefix}_selected_pairs": float(selected.sum().detach().cpu()),
+                f"{prefix}_loss": 0.0,
+            }
+
+        semihard = z[semihard_index]
+        reliable = z[reliable_index]
+        alpha = self.semantic_bridge_alpha
+        synthetic_negative = F.normalize(alpha * semihard + (1.0 - alpha) * reliable, dim=-1)
+        if stop_gradient:
+            synthetic_negative = synthetic_negative.detach()
+        negative_similarity = (z * synthetic_negative).sum(dim=1)
+        cosine = z @ z.t()
+        positive_count = pos_mask.sum(dim=1).float()
+        positive_similarity = (
+            (cosine * pos_mask.float()).sum(dim=1) / positive_count.clamp_min(1.0)
+        )
+        per_anchor = F.softplus(
+            (negative_similarity - positive_similarity) / self.semantic_negative_temperature
+        )
+        loss = per_anchor[usable].mean()
+        metrics = {
+            f"{prefix}_anchors": float(usable.sum().detach().cpu()),
+            f"{prefix}_selected_pairs": float(selected.sum().detach().cpu()),
+            f"{prefix}_loss": float(loss.detach().cpu()),
+            f"{prefix}_positive_similarity": float(positive_similarity[usable].mean().detach().cpu()),
+            f"{prefix}_negative_similarity": float(negative_similarity[usable].mean().detach().cpu()),
+            f"{prefix}_semihard_affinity": float(
+                semantic_affinity[torch.arange(z.size(0), device=z.device), semihard_index][usable]
+                .mean()
+                .cpu()
+            ),
+            f"{prefix}_reliable_affinity": float(
+                semantic_affinity[torch.arange(z.size(0), device=z.device), reliable_index][usable]
+                .mean()
+                .cpu()
+            ),
+            f"{prefix}_fallback_anchors": band_metrics[
+                "contextual_infonce_lcb_band_fallback_anchors"
+            ],
+        }
+        return loss, metrics
+
+    def _contextual_semantic_logit_ranking_loss(
+        self,
+        class_logits: torch.Tensor,
+        y: torch.Tensor,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Rank the anchor's correct-class logit above CA-selected negatives.
+
+        For anchor ``i`` and a semantic negative ``j``, the comparison is
+        between ``logit[i, y_i]`` and ``logit[j, y_i]``.  Thus the sampler is
+        entirely context-aware, while its gradient reaches the classifier
+        boundary directly instead of only acting through the projection head.
+        """
+        prefix = "contextual_semantic_logit_ranking"
+        selected, band_metrics = self._contextual_adaptive_band_mask(
+            affinity,
+            pos_mask,
+            neg_mask,
+        )
+        selected_count = selected.sum(dim=1).float()
+        usable = selected_count > 0
+        if not usable.any():
+            return zero, {
+                f"{prefix}_anchors": 0.0,
+                f"{prefix}_selected_pairs": 0.0,
+                f"{prefix}_loss": 0.0,
+            }
+
+        anchor_score = class_logits.gather(1, y.view(-1, 1)).squeeze(1)
+        # [i, j] is example j's score for anchor i's ground-truth class.
+        negative_for_anchor_class = class_logits[:, y].t()
+        violation = (
+            negative_for_anchor_class
+            - anchor_score.view(-1, 1)
+            + self.semantic_logit_margin
+        ) / self.semantic_negative_temperature
+        pair_loss = F.softplus(violation)
+        per_anchor = (pair_loss * selected.float()).sum(dim=1) / selected_count.clamp_min(1.0)
+        loss = per_anchor[usable].mean()
+        with torch.no_grad():
+            selected_margin = (
+                anchor_score.view(-1, 1) - negative_for_anchor_class
+            )[selected]
+        metrics = {
+            f"{prefix}_anchors": float(usable.sum().detach().cpu()),
+            f"{prefix}_selected_pairs": float(selected.sum().detach().cpu()),
+            f"{prefix}_loss": float(loss.detach().cpu()),
+            f"{prefix}_mean_margin": float(selected_margin.mean().detach().cpu()),
+            f"{prefix}_fallback_anchors": band_metrics[
+                "contextual_infonce_adaptive_band_fallback_anchors"
+            ],
+        }
+        return loss, metrics
+
+    def _contextual_semantic_class_margin_loss(
+        self,
+        class_logits: torch.Tensor,
+        y: torch.Tensor,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Turn CA-selected graph negatives into anchor-specific class margins.
+
+        The selected negative labels are aggregated only within the training
+        batch.  Their normalized class histogram raises the corresponding
+        competing logits before cross entropy, so the auxiliary gradient is
+        concentrated on semantically confusable negative classes.
+        """
+        prefix = "contextual_semantic_class_margin"
+        selected, band_metrics = self._contextual_adaptive_band_mask(
+            affinity,
+            pos_mask,
+            neg_mask,
+        )
+        selected_count = selected.sum(dim=1).float()
+        usable = selected_count > 0
+        if not usable.any():
+            return zero, {
+                f"{prefix}_anchors": 0.0,
+                f"{prefix}_selected_pairs": 0.0,
+                f"{prefix}_loss": 0.0,
+            }
+
+        one_hot_labels = F.one_hot(y, num_classes=class_logits.size(1)).float()
+        negative_class_weight = selected.float() @ one_hot_labels
+        negative_class_weight = negative_class_weight / selected_count.view(-1, 1).clamp_min(1.0)
+        negative_class_weight.scatter_(1, y.view(-1, 1), 0.0)
+        margin_logits = class_logits + self.semantic_logit_margin * negative_class_weight
+        margin_ce = F.cross_entropy(margin_logits, y, reduction="none")
+        base_ce = F.cross_entropy(class_logits, y, reduction="none")
+        # Subtracting ordinary CE isolates the semantic class-margin term; the
+        # main training objective already contains the unmodified CE.
+        per_anchor = margin_ce - base_ce
+        loss = per_anchor[usable].mean()
+        metrics = {
+            f"{prefix}_anchors": float(usable.sum().detach().cpu()),
+            f"{prefix}_selected_pairs": float(selected.sum().detach().cpu()),
+            f"{prefix}_loss": float(loss.detach().cpu()),
+            f"{prefix}_active_classes": float(
+                (negative_class_weight[usable] > 0).sum(dim=1).float().mean().detach().cpu()
+            ),
+            f"{prefix}_fallback_anchors": band_metrics[
+                "contextual_infonce_adaptive_band_fallback_anchors"
+            ],
+        }
+        return loss, metrics
+
+    def _contextual_semantic_adaptive_margin_loss(
+        self,
+        z: torch.Tensor,
+        affinity: torch.Tensor,
+        neg_mask: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Contrast CA-stratified negatives with affinity-adaptive margins.
+
+        Each anchor contributes both context-similar and context-reliable
+        negatives.  Similar negatives are allowed to approach cosine zero,
+        while low-affinity negatives receive a more negative target margin.
+        This replaces the brittle single margin with a semantic continuum.
+        """
+        prefix = "contextual_semantic_adaptive_margin"
+        with torch.no_grad():
+            semantic_affinity = affinity.detach().float().clamp(0.0, 1.0)
+            per_side = max(1, self.semantic_negative_k // 2)
+            k = min(per_side, int(semantic_affinity.size(1)))
+            high_score = semantic_affinity.masked_fill(~neg_mask, float("-inf"))
+            low_score = (-semantic_affinity).masked_fill(~neg_mask, float("-inf"))
+            high_values, high_indices = torch.topk(high_score, k=k, dim=1)
+            low_values, low_indices = torch.topk(low_score, k=k, dim=1)
+            selected = torch.zeros_like(neg_mask)
+            selected.scatter_(1, high_indices, torch.isfinite(high_values))
+            selected.scatter_(1, low_indices, torch.isfinite(low_values))
+            selected &= neg_mask
+            target_margin = -self.semantic_negative_bandwidth * (1.0 - semantic_affinity)
+
+        if not selected.any():
+            return zero, {
+                f"{prefix}_anchors": 0.0,
+                f"{prefix}_selected_pairs": 0.0,
+                f"{prefix}_loss": 0.0,
+            }
+        cosine = z @ z.t()
+        violation = F.relu(cosine - target_margin).pow(2)
+        loss = violation[selected].mean()
+        active = selected.any(dim=1)
+        metrics = {
+            f"{prefix}_anchors": float(active.sum().detach().cpu()),
+            f"{prefix}_selected_pairs": float(selected.sum().detach().cpu()),
+            f"{prefix}_loss": float(loss.detach().cpu()),
+            f"{prefix}_affinity_mean": float(semantic_affinity[selected].mean().cpu()),
+            f"{prefix}_target_margin_mean": float(target_margin[selected].mean().cpu()),
+        }
+        return loss, metrics
+
+    def _contextual_positive_strata_importance(
+        self,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Reweight all negatives by CA strata relative to positive context."""
+        prefix = "contextual_infonce_positive_strata"
+        metrics = {
+            f"{prefix}_pairs": 0.0,
+            f"{prefix}_easy_weight": 0.0,
+            f"{prefix}_semihard_weight": 0.0,
+            f"{prefix}_ambiguous_weight": 0.0,
+            f"{prefix}_positive_center": 0.0,
+        }
+        with torch.no_grad():
+            semantic_affinity = affinity.detach().float().clamp(0.0, 1.0)
+            pos_count = pos_mask.sum(dim=1, keepdim=True)
+            positive_center = (semantic_affinity * pos_mask.float()).sum(dim=1, keepdim=True)
+            positive_center = positive_center / pos_count.float().clamp_min(1.0)
+            easy = neg_mask & (semantic_affinity < positive_center - self.semantic_negative_bandwidth)
+            ambiguous = neg_mask & (semantic_affinity > positive_center + self.semantic_negative_max_overshoot)
+            semihard = neg_mask & ~easy & ~ambiguous
+            # Rows without a positive context retain uniform weights.
+            has_positive = pos_count > 0
+            easy &= has_positive
+            semihard &= has_positive
+            ambiguous &= has_positive
+
+            neg_count = neg_mask.sum(dim=1, keepdim=True).float()
+            stratified = torch.zeros_like(semantic_affinity)
+            for mask, mass in ((easy, 0.2), (semihard, 0.7), (ambiguous, 0.1)):
+                bin_count = mask.sum(dim=1, keepdim=True).float()
+                bin_weight = mass * neg_count / bin_count.clamp_min(1.0)
+                stratified = torch.where(mask, bin_weight.expand_as(stratified), stratified)
+            row_mean = stratified.sum(dim=1, keepdim=True) / neg_count.clamp_min(1.0)
+            normalized = stratified / row_mean.clamp_min(1.0e-12)
+            normalized = torch.where(has_positive, normalized, torch.ones_like(normalized))
+            normalized = torch.where(neg_mask, normalized, torch.ones_like(normalized))
+            importance = (1.0 - self.semantic_negative_mix) + self.semantic_negative_mix * normalized
+            importance = torch.where(neg_mask, importance.clamp_min(1.0e-6), torch.ones_like(importance))
+            if neg_mask.any():
+                metrics[f"{prefix}_pairs"] = float(neg_mask.sum().cpu())
+                active = has_positive.squeeze(1)
+                if active.any():
+                    metrics[f"{prefix}_positive_center"] = float(positive_center[active].mean().cpu())
+                for name, mask in (("easy", easy), ("semihard", semihard), ("ambiguous", ambiguous)):
+                    if mask.any():
+                        metrics[f"{prefix}_{name}_weight"] = float(importance[mask].mean().cpu())
+        return importance, metrics
+
+    def _contextual_false_negative_importance(
+        self,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Continuously suppress CA-ambiguous negatives above positive context."""
+        prefix = "contextual_infonce_false_negative_suppression"
+        metrics = {
+            f"{prefix}_pairs": 0.0,
+            f"{prefix}_ambiguous_probability": 0.0,
+            f"{prefix}_weight_mean": 0.0,
+            f"{prefix}_weight_min": 0.0,
+            f"{prefix}_positive_center": 0.0,
+        }
+        with torch.no_grad():
+            semantic_affinity = affinity.detach().float().clamp(0.0, 1.0)
+            pos_count = pos_mask.sum(dim=1, keepdim=True)
+            positive_center = (semantic_affinity * pos_mask.float()).sum(dim=1, keepdim=True)
+            positive_center = positive_center / pos_count.float().clamp_min(1.0)
+            boundary = positive_center + self.semantic_negative_max_overshoot
+            ambiguous_probability = torch.sigmoid(
+                (semantic_affinity - boundary) / self.semantic_negative_temperature
+            )
+            raw = 1.0 - self.semantic_negative_mix * ambiguous_probability
+            raw = torch.where(pos_count > 0, raw, torch.ones_like(raw))
+            raw = torch.where(neg_mask, raw.clamp_min(1.0e-6), torch.ones_like(raw))
+            neg_count = neg_mask.sum(dim=1, keepdim=True).float()
+            row_mean = (raw * neg_mask.float()).sum(dim=1, keepdim=True) / neg_count.clamp_min(1.0)
+            normalized = torch.where(neg_mask, raw / row_mean.clamp_min(1.0e-12), torch.ones_like(raw))
+            if neg_mask.any():
+                metrics[f"{prefix}_pairs"] = float(neg_mask.sum().cpu())
+                metrics[f"{prefix}_ambiguous_probability"] = float(ambiguous_probability[neg_mask].mean().cpu())
+                metrics[f"{prefix}_weight_mean"] = float(normalized[neg_mask].mean().cpu())
+                metrics[f"{prefix}_weight_min"] = float(normalized[neg_mask].min().cpu())
+                active = pos_count.squeeze(1) > 0
+                if active.any():
+                    metrics[f"{prefix}_positive_center"] = float(positive_center[active].mean().cpu())
+        return normalized, metrics
+
+    def _contextual_density_ratio_importance(
+        self,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Weight negatives by CA true-negative probability and semantic hardness.
+
+        The anchor's positive CA-affinity distribution supplies a local density
+        scale. Cross-class pairs above that distribution are probable semantic
+        false negatives and receive little mass; pairs near but below the
+        positive center are semantically hard and receive more mass. The
+        row-normalized weights preserve the ordinary denominator scale.
+        """
+        prefix = "contextual_infonce_density_ratio"
+        metrics = {
+            f"{prefix}_pairs": 0.0,
+            f"{prefix}_true_negative_probability": 0.0,
+            f"{prefix}_semantic_hardness": 0.0,
+            f"{prefix}_weight_min": 0.0,
+            f"{prefix}_weight_max": 0.0,
+            f"{prefix}_positive_std": 0.0,
+        }
+        with torch.no_grad():
+            semantic_affinity = affinity.detach().float().clamp(0.0, 1.0)
+            pos_float = pos_mask.float()
+            pos_count = pos_float.sum(dim=1, keepdim=True)
+            positive_center = (semantic_affinity * pos_float).sum(dim=1, keepdim=True)
+            positive_center = positive_center / pos_count.clamp_min(1.0)
+            positive_var = (
+                (semantic_affinity - positive_center).pow(2) * pos_float
+            ).sum(dim=1, keepdim=True)
+            positive_var = positive_var / pos_count.clamp_min(1.0)
+            positive_std = positive_var.clamp_min(0.0).sqrt()
+
+            density_scale = (positive_std + self.semantic_negative_temperature).clamp_min(1.0e-6)
+            boundary = positive_center + self.semantic_negative_max_overshoot
+            true_negative_probability = torch.sigmoid(
+                (boundary - semantic_affinity) / density_scale
+            )
+            hardness_scale = max(self.semantic_negative_bandwidth, 1.0e-6)
+            semantic_hardness = torch.exp(
+                -torch.abs(semantic_affinity - positive_center) / hardness_scale
+            )
+            score = true_negative_probability * (0.25 + 0.75 * semantic_hardness)
+            score = torch.where(pos_count > 0, score, torch.ones_like(score))
+            score = score * neg_mask.float()
+            neg_count = neg_mask.sum(dim=1, keepdim=True).float()
+            row_mean = score.sum(dim=1, keepdim=True) / neg_count.clamp_min(1.0)
+            normalized = score / row_mean.clamp_min(1.0e-12)
+            normalized = torch.where(row_mean > 1.0e-12, normalized, torch.ones_like(normalized))
+            importance = (1.0 - self.semantic_negative_mix) + self.semantic_negative_mix * normalized
+            importance = torch.where(neg_mask, importance.clamp_min(1.0e-6), torch.ones_like(importance))
+
+            if neg_mask.any():
+                metrics[f"{prefix}_pairs"] = float(neg_mask.sum().cpu())
+                metrics[f"{prefix}_true_negative_probability"] = float(
+                    true_negative_probability[neg_mask].mean().cpu()
+                )
+                metrics[f"{prefix}_semantic_hardness"] = float(semantic_hardness[neg_mask].mean().cpu())
+                metrics[f"{prefix}_weight_min"] = float(importance[neg_mask].min().cpu())
+                metrics[f"{prefix}_weight_max"] = float(importance[neg_mask].max().cpu())
+                active = pos_count.squeeze(1) > 0
+                if active.any():
+                    metrics[f"{prefix}_positive_std"] = float(positive_std[active].mean().cpu())
+        return importance, metrics
+
+    def _contextual_debiased_ratio_importance(
+        self,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Debias the denominator with a CA-estimated true-negative ratio.
+
+        The normalized density-ratio variant redistributes a fixed amount of
+        denominator mass.  That is useful for mining, but it compensates for
+        suppressed semantic false negatives by upweighting other negatives.
+        Here the CA true-negative probability is left unnormalized, so an
+        anchor with many context-ambiguous negatives receives a genuinely
+        smaller negative denominator.  A semantic-hardness term still prefers
+        informative negatives just below the anchor's positive-context center.
+        ``semantic_negative_mix=0`` is exactly the ordinary CA-GNN InfoNCE
+        denominator, making this a continuous and auditable ablation.
+        """
+        prefix = "contextual_infonce_debiased_ratio"
+        metrics = {
+            f"{prefix}_pairs": 0.0,
+            f"{prefix}_true_negative_probability": 0.0,
+            f"{prefix}_semantic_hardness": 0.0,
+            f"{prefix}_weight_mean": 0.0,
+            f"{prefix}_weight_min": 0.0,
+            f"{prefix}_weight_max": 0.0,
+        }
+        with torch.no_grad():
+            semantic_affinity = affinity.detach().float().clamp(0.0, 1.0)
+            pos_float = pos_mask.float()
+            pos_count = pos_float.sum(dim=1, keepdim=True)
+            positive_center = (semantic_affinity * pos_float).sum(dim=1, keepdim=True)
+            positive_center = positive_center / pos_count.clamp_min(1.0)
+            positive_var = (
+                (semantic_affinity - positive_center).pow(2) * pos_float
+            ).sum(dim=1, keepdim=True)
+            positive_var = positive_var / pos_count.clamp_min(1.0)
+            positive_std = positive_var.clamp_min(0.0).sqrt()
+
+            density_scale = (positive_std + self.semantic_negative_temperature).clamp_min(1.0e-6)
+            boundary = positive_center + self.semantic_negative_max_overshoot
+            true_negative_probability = torch.sigmoid(
+                (boundary - semantic_affinity) / density_scale
+            )
+            hardness_scale = max(self.semantic_negative_bandwidth, 1.0e-6)
+            semantic_hardness = torch.exp(
+                -torch.abs(semantic_affinity - positive_center) / hardness_scale
+            )
+            semantic_ratio = true_negative_probability * (0.25 + 0.75 * semantic_hardness)
+            semantic_ratio = torch.where(pos_count > 0, semantic_ratio, torch.ones_like(semantic_ratio))
+            importance = (1.0 - self.semantic_negative_mix) + self.semantic_negative_mix * semantic_ratio
+            importance = torch.where(
+                neg_mask,
+                importance.clamp_min(1.0e-6),
+                torch.ones_like(importance),
+            )
+
+            if neg_mask.any():
+                metrics[f"{prefix}_pairs"] = float(neg_mask.sum().cpu())
+                metrics[f"{prefix}_true_negative_probability"] = float(
+                    true_negative_probability[neg_mask].mean().cpu()
+                )
+                metrics[f"{prefix}_semantic_hardness"] = float(
+                    semantic_hardness[neg_mask].mean().cpu()
+                )
+                metrics[f"{prefix}_weight_mean"] = float(importance[neg_mask].mean().cpu())
+                metrics[f"{prefix}_weight_min"] = float(importance[neg_mask].min().cpu())
+                metrics[f"{prefix}_weight_max"] = float(importance[neg_mask].max().cpu())
+        return importance, metrics
+
+    def _contextual_consistent_debiased_importance(
+        self,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Apply the debiased CA ratio consistently to every repulsive term."""
+        importance, source_metrics = self._contextual_debiased_ratio_importance(
+            affinity,
+            pos_mask,
+            neg_mask,
+        )
+        source_prefix = "contextual_infonce_debiased_ratio"
+        target_prefix = "contextual_infonce_consistent_debiased"
+        metrics = {
+            name.replace(source_prefix, target_prefix, 1): value
+            for name, value in source_metrics.items()
+        }
+        return importance, metrics
+
+    def _contextual_progcl_importance(
+        self,
+        z: torch.Tensor,
+        affinity: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+        *,
+        relative: bool,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """CA-semantic adaptation of ProGCL's probability-times-hardness weight."""
+        suffix = "relative" if relative else "absolute"
+        prefix = f"contextual_progcl_{suffix}_weight"
+        metrics = {
+            f"{prefix}_pairs": 0.0,
+            f"{prefix}_true_probability": 0.0,
+            f"{prefix}_hardness": 0.0,
+            f"{prefix}_weight_mean": 0.0,
+            f"{prefix}_weight_max": 0.0,
+        }
+        with torch.no_grad():
+            semantic_affinity = affinity.detach().float().clamp(0.0, 1.0)
+            if relative:
+                pos_count = pos_mask.sum(dim=1, keepdim=True)
+                positive_center = (semantic_affinity * pos_mask.float()).sum(dim=1, keepdim=True)
+                positive_center = positive_center / pos_count.float().clamp_min(1.0)
+                true_probability = torch.sigmoid(
+                    (positive_center + self.semantic_negative_max_overshoot - semantic_affinity)
+                    / self.semantic_negative_temperature
+                )
+                true_probability = torch.where(
+                    pos_count > 0,
+                    true_probability,
+                    1.0 - semantic_affinity,
+                )
+            else:
+                true_probability = 1.0 - semantic_affinity
+            hardness = ((z.detach() @ z.detach().t()) + 1.0) * 0.5
+            hardness = hardness.clamp(0.0, 1.0)
+            score = true_probability * hardness * neg_mask.float()
+            neg_count = neg_mask.sum(dim=1, keepdim=True).float()
+            row_mean = score.sum(dim=1, keepdim=True) / neg_count.clamp_min(1.0)
+            normalized = score / row_mean.clamp_min(1.0e-12)
+            has_mass = row_mean > 1.0e-12
+            normalized = torch.where(has_mass, normalized, torch.ones_like(normalized))
+            normalized = torch.where(neg_mask, normalized.clamp_min(1.0e-6), torch.ones_like(normalized))
+            importance = (1.0 - self.semantic_negative_mix) + self.semantic_negative_mix * normalized
+            importance = torch.where(neg_mask, importance.clamp_min(1.0e-6), torch.ones_like(importance))
+            if neg_mask.any():
+                metrics[f"{prefix}_pairs"] = float(neg_mask.sum().cpu())
+                metrics[f"{prefix}_true_probability"] = float(true_probability[neg_mask].mean().cpu())
+                metrics[f"{prefix}_hardness"] = float(hardness[neg_mask].mean().cpu())
+                metrics[f"{prefix}_weight_mean"] = float(importance[neg_mask].mean().cpu())
+                metrics[f"{prefix}_weight_max"] = float(importance[neg_mask].max().cpu())
+        return importance, metrics
+
+    def _contextual_infonce_importance(
+        self,
+        affinity: torch.Tensor,
+        neg_mask: torch.Tensor,
+        *,
+        bandpass: bool,
+        reliable: bool = False,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Return normalized CA-semantic importance weights for negatives."""
+        if reliable:
+            prefix = "contextual_infonce_reliable_importance"
+        elif bandpass:
+            prefix = "contextual_infonce_bandpass_importance"
+        else:
+            prefix = "contextual_infonce_importance"
+        metrics = {
+            f"{prefix}_pairs": 0.0,
+            f"{prefix}_weight_mean": 0.0,
+            f"{prefix}_weight_max": 0.0,
+            f"{prefix}_affinity_mean": 0.0,
+        }
+        with torch.no_grad():
+            semantic_affinity = affinity.detach().float().clamp(0.0, 1.0)
+            if reliable:
+                score = 1.0 - semantic_affinity
+            elif bandpass:
+                score = semantic_affinity * (1.0 - semantic_affinity)
+            else:
+                score = semantic_affinity
+            score = (score / self.semantic_negative_temperature).masked_fill(~neg_mask, -1.0e9)
+            probability = torch.softmax(score, dim=1) * neg_mask.float()
+            neg_count = neg_mask.sum(dim=1, keepdim=True).float()
+            normalized = probability * neg_count
+            importance = (1.0 - self.semantic_negative_mix) + self.semantic_negative_mix * normalized
+            importance = torch.where(neg_mask, importance.clamp_min(1.0e-6), torch.ones_like(importance))
+            if neg_mask.any():
+                metrics[f"{prefix}_pairs"] = float(neg_mask.sum().cpu())
+                metrics[f"{prefix}_weight_mean"] = float(importance[neg_mask].mean().cpu())
+                metrics[f"{prefix}_weight_max"] = float(importance[neg_mask].max().cpu())
+                metrics[f"{prefix}_affinity_mean"] = float(semantic_affinity[neg_mask].mean().cpu())
+        return importance, metrics
+
+    def _contextual_stratified_kind(self) -> str | None:
+        if "contextual_infonce_stratified_reliable" in self.negative_schemes:
+            return "reliable"
+        if "contextual_infonce_stratified_bandpass" in self.negative_schemes:
+            return "bandpass"
+        if "contextual_infonce_stratified_hard" in self.negative_schemes:
+            return "hard"
+        return None
+
+    def _contextual_infonce_stratified_importance(
+        self,
+        affinity: torch.Tensor,
+        neg_mask: torch.Tensor,
+        *,
+        kind: str,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Allocate stable denominator mass across CA-affinity rank strata."""
+        prefix = f"contextual_infonce_stratified_{kind}"
+        metrics = {
+            f"{prefix}_pairs": 0.0,
+            f"{prefix}_low_weight": 0.0,
+            f"{prefix}_middle_weight": 0.0,
+            f"{prefix}_high_weight": 0.0,
+        }
+        with torch.no_grad():
+            semantic_affinity = affinity.detach().float().clamp(0.0, 1.0)
+            neg_count = neg_mask.sum(dim=1, keepdim=True)
+            sortable = semantic_affinity.masked_fill(~neg_mask, float("inf"))
+            order = torch.argsort(sortable, dim=1, descending=False)
+            positions = torch.empty_like(order)
+            ordinal = torch.arange(order.size(1), device=order.device).view(1, -1).expand_as(order)
+            positions.scatter_(1, order, ordinal)
+            fraction = (positions.float() + 0.5) / neg_count.float().clamp_min(1.0)
+            low = neg_mask & (fraction < (1.0 / 3.0))
+            middle = neg_mask & (fraction >= (1.0 / 3.0)) & (fraction < (2.0 / 3.0))
+            high = neg_mask & (fraction >= (2.0 / 3.0))
+            if kind == "reliable":
+                target_mass = (0.5, 0.3, 0.2)
+            elif kind == "bandpass":
+                target_mass = (0.2, 0.6, 0.2)
+            else:
+                target_mass = (0.2, 0.3, 0.5)
+
+            stratified = torch.zeros_like(semantic_affinity)
+            for mask, mass in zip((low, middle, high), target_mass):
+                bin_count = mask.sum(dim=1, keepdim=True).float()
+                bin_weight = mass * neg_count.float() / bin_count.clamp_min(1.0)
+                stratified = torch.where(mask, bin_weight.expand_as(stratified), stratified)
+            # Rows with an empty stratum are renormalized so the average
+            # negative weight remains exactly one and loss scale stays fixed.
+            row_mean = stratified.sum(dim=1, keepdim=True) / neg_count.float().clamp_min(1.0)
+            stratified = torch.where(
+                neg_mask,
+                stratified / row_mean.clamp_min(1.0e-12),
+                torch.ones_like(stratified),
+            )
+            importance = (1.0 - self.semantic_negative_mix) + self.semantic_negative_mix * stratified
+            importance = torch.where(neg_mask, importance.clamp_min(1.0e-6), torch.ones_like(importance))
+            if neg_mask.any():
+                metrics[f"{prefix}_pairs"] = float(neg_mask.sum().cpu())
+                for name, mask in (("low", low), ("middle", middle), ("high", high)):
+                    if mask.any():
+                        metrics[f"{prefix}_{name}_weight"] = float(importance[mask].mean().cpu())
+        return importance, metrics
+
+    def _contextual_memory_kind(self) -> str | None:
+        if "contextual_memory_reliable" in self.negative_schemes:
+            return "reliable"
+        if "contextual_memory_bandpass" in self.negative_schemes:
+            return "bandpass"
+        if "contextual_memory_topk" in self.negative_schemes:
+            return "topk"
+        return None
+
+    def _contextual_memory_logsumexp(
+        self,
+        z: torch.Tensor,
+        y: torch.Tensor,
+        ids: torch.Tensor,
+        semantic_affinity: torch.Tensor,
+        batch_negative_count: torch.Tensor,
+        *,
+        pair_valid: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Add CA-sampled out-of-batch negatives from a fold-local memory bank.
+
+        Sampling is driven only by context-aware graph affinity. Current
+        representation cosine is used after selection to form InfoNCE logits,
+        so it cannot alter which memory entries are sampled.
+        """
+        kind = self._contextual_memory_kind()
+        prefix = f"contextual_memory_{kind}" if kind is not None else "contextual_memory"
+        metrics = {
+            f"{prefix}_anchors": 0.0,
+            f"{prefix}_selected_pairs": 0.0,
+            f"{prefix}_affinity_mean": 0.0,
+            f"{prefix}_seen": 0.0,
+        }
+        empty = torch.full((z.size(0),), float("-inf"), dtype=z.dtype, device=z.device)
+        if kind is None or self.semantic_negative_mix <= 0.0:
+            return empty, metrics
+        if self.semantic_negative_memory.size(1) != z.size(1):
+            return empty, metrics
+
+        with torch.no_grad():
+            memory_labels = self.semantic_negative_memory_labels
+            seen = memory_labels >= 0
+            metrics[f"{prefix}_seen"] = float(seen.sum().cpu())
+            if not seen.any():
+                return empty, metrics
+            candidate = seen.view(1, -1) & (memory_labels.view(1, -1) != y.view(-1, 1))
+            # Entries matching current IDs are stale keys from the previous
+            # optimizer visit (normally the previous epoch), not the live
+            # embeddings in ``z``. Keeping them follows the usual memory-bank
+            # construction and also makes the method meaningful when an entire
+            # small training fold fits in one batch.
+            if pair_valid is not None:
+                candidate &= pair_valid.bool()
+            if not candidate.any():
+                return empty, metrics
+
+            affinity = semantic_affinity.detach().float().clamp(0.0, 1.0)
+            if kind == "reliable":
+                score = 1.0 - affinity
+            elif kind == "bandpass":
+                score = affinity * (1.0 - affinity)
+            else:
+                score = affinity
+            score = score.masked_fill(~candidate, float("-inf"))
+            k = min(self.semantic_negative_k, int(score.size(1)))
+            top_values, top_indices = torch.topk(score, k=k, dim=1)
+            selected = torch.zeros_like(candidate)
+            selected.scatter_(1, top_indices, torch.isfinite(top_values))
+            selected &= candidate
+            selected_count = selected.sum(dim=1)
+            active = selected_count > 0
+            if not active.any():
+                return empty, metrics
+            metrics[f"{prefix}_anchors"] = float(active.sum().cpu())
+            metrics[f"{prefix}_selected_pairs"] = float(selected.sum().cpu())
+            metrics[f"{prefix}_affinity_mean"] = float(affinity[selected].mean().cpu())
+
+        # Clone the keys used by this forward pass. The live memory is updated
+        # before ``loss.backward()``, and sharing its version counter would make
+        # autograd reject the otherwise detached matrix multiplication.
+        memory_keys = self.semantic_negative_memory.detach().clone()
+        memory_logits = (z @ memory_keys.t()) / self.tau
+        # Give the sampled bank a controlled fraction of the in-batch negative
+        # mass, independent of dataset size and the number of queue entries.
+        scale = self.semantic_negative_mix * batch_negative_count.float()
+        scale = scale / selected_count.to(dtype=z.dtype).clamp_min(1.0)
+        scaled_logits = memory_logits + torch.log(scale.clamp_min(1.0e-12)).view(-1, 1)
+        scaled_logits = scaled_logits.masked_fill(~selected, float("-inf"))
+        memory_lse = torch.logsumexp(scaled_logits, dim=1)
+        memory_lse = torch.where(active, memory_lse, empty)
+        return memory_lse, metrics
+
+    @torch.no_grad()
+    def _update_contextual_memory(self, z: torch.Tensor, y: torch.Tensor, ids: torch.Tensor) -> None:
+        """Store only embeddings and labels actually seen in the train fold."""
+        if not self.training or self._contextual_memory_kind() is None:
+            return
+        if self.semantic_negative_memory.size(1) != z.size(1):
+            self.semantic_negative_memory = torch.zeros(
+                (self.semantic_negative_memory_labels.numel(), z.size(1)),
+                dtype=z.dtype,
+                device=z.device,
+            )
+        self.semantic_negative_memory[ids] = z.detach()
+        self.semantic_negative_memory_labels[ids] = y.detach().long()
 
     def _supervised_contrastive_proxy(
         self,
@@ -1664,6 +3299,40 @@ class WLContrastiveLoss(nn.Module):
         metrics["compact_prototype_pairs"] = float(valid.sum().detach().cpu())
         return loss, metrics
 
+    def _positive_prototype_compactness_loss(
+        self,
+        z: torch.Tensor,
+        y: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        metrics = {
+            "positive_prototype_compactness": 0.0,
+            "positive_prototype_compactness_classes": 0.0,
+        }
+        labels = y.view(-1).long()
+        classes = torch.unique(labels)
+        if int(classes.numel()) < 1:
+            return zero, metrics
+
+        prototypes = []
+        target = torch.empty_like(labels)
+        for idx, label in enumerate(classes):
+            class_mask = labels == label
+            class_z = z[class_mask]
+            if class_z.numel() == 0:
+                continue
+            prototypes.append(F.normalize(class_z.mean(dim=0), dim=0))
+            target[class_mask] = idx
+        if not prototypes:
+            return zero, metrics
+
+        proto = torch.stack(prototypes, dim=0)
+        own_proto = proto[target]
+        loss = (1.0 - (z * own_proto).sum(dim=-1)).mean()
+        metrics["positive_prototype_compactness"] = float(loss.detach().cpu())
+        metrics["positive_prototype_compactness_classes"] = float(len(prototypes))
+        return loss, metrics
+
     def _prototype_nce_loss(
         self,
         z: torch.Tensor,
@@ -1702,6 +3371,70 @@ class WLContrastiveLoss(nn.Module):
         loss = F.cross_entropy(logits, target, weight=weight)
         metrics[metric_name] = float(loss.detach().cpu())
         metrics[f"{metric_name}_classes"] = float(len(prototypes))
+        return loss, metrics
+
+    def _contextual_negative_prototype_nce_loss(
+        self,
+        z: torch.Tensor,
+        y: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+        hard_pair_weights: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Contrast each anchor with CA-weighted prototypes of negative classes."""
+        metrics = {
+            "contextual_negative_prototype_nce": 0.0,
+            "contextual_negative_prototype_nce_anchors": 0.0,
+            "contextual_negative_prototype_nce_prototypes": 0.0,
+            "contextual_negative_prototype_nce_semantic_mass": 0.0,
+        }
+        labels = y.view(-1).long()
+        classes = torch.unique(labels)
+        if int(classes.numel()) < 2:
+            return zero, metrics
+
+        semantic = hard_pair_weights.detach().float().clamp(min=0.0) * neg_mask.float()
+        losses: list[torch.Tensor] = []
+        prototype_count = 0
+        semantic_mass = 0.0
+        for anchor_idx in range(int(z.size(0))):
+            positives = pos_mask[anchor_idx]
+            if not positives.any():
+                continue
+            positive_proto = F.normalize(z[positives].mean(dim=0), dim=0)
+            prototypes = [positive_proto]
+            anchor_label = labels[anchor_idx]
+            for label in classes:
+                if bool(label == anchor_label):
+                    continue
+                class_mask = labels == label
+                if not class_mask.any():
+                    continue
+                weights = semantic[anchor_idx, class_mask]
+                mass = weights.sum()
+                if mass.detach().item() > 1.0e-12:
+                    negative_proto = (weights.unsqueeze(1) * z[class_mask]).sum(dim=0) / mass
+                    semantic_mass += float(mass.detach().cpu())
+                else:
+                    # A class with no above-threshold CA-hard pair is retained
+                    # as an unweighted class prototype, preserving class balance.
+                    negative_proto = z[class_mask].mean(dim=0)
+                prototypes.append(F.normalize(negative_proto, dim=0))
+            if len(prototypes) < 2:
+                continue
+            proto = torch.stack(prototypes, dim=0)
+            logits = (z[anchor_idx] @ proto.t()) / self.tau
+            losses.append(F.cross_entropy(logits.view(1, -1), torch.zeros(1, dtype=torch.long, device=z.device)))
+            prototype_count += len(prototypes) - 1
+
+        if not losses:
+            return zero, metrics
+        loss = torch.stack(losses).mean()
+        metrics["contextual_negative_prototype_nce"] = float(loss.detach().cpu())
+        metrics["contextual_negative_prototype_nce_anchors"] = float(len(losses))
+        metrics["contextual_negative_prototype_nce_prototypes"] = float(prototype_count)
+        metrics["contextual_negative_prototype_nce_semantic_mass"] = semantic_mass
         return loss, metrics
 
     def _negative_uniformity_loss(
@@ -1775,6 +3508,110 @@ class WLContrastiveLoss(nn.Module):
         metrics["reliable_negative_uniformity_pairs"] = float(active_weights.detach().sum().cpu())
         metrics["reliable_negative_weight_mean"] = float(active_weights.detach().mean().cpu())
         return loss, metrics
+
+    def _anchored_negative_uniformity_loss(
+        self,
+        z: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+        reliability_weights: torch.Tensor,
+        zero: torch.Tensor,
+        *,
+        gated: bool,
+        stable: bool = False,
+        thresholded: bool = False,
+        stratified: bool = False,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        if stratified:
+            metric_name = "stratified_stable_gated_anchor_negative_uniformity"
+        elif thresholded:
+            metric_name = "thresholded_stable_gated_anchor_negative_uniformity"
+        elif stable:
+            metric_name = "stable_gated_anchor_negative_uniformity"
+        else:
+            metric_name = "gated_anchor_negative_uniformity" if gated else "anchor_negative_uniformity"
+        metrics = {
+            metric_name: 0.0,
+            f"{metric_name}_anchors": 0.0,
+            f"{metric_name}_gate_mean": 0.0,
+        }
+        weights = reliability_weights.to(dtype=z.dtype).clamp(min=0.0) * neg_mask.float()
+        weights = weights.masked_fill(torch.eye(z.size(0), dtype=torch.bool, device=z.device), 0.0)
+        row_weight = weights.sum(dim=1)
+        usable = row_weight > 1.0e-12
+        if not usable.any():
+            return zero, metrics
+
+        cosine = z @ z.t()
+        if stratified:
+            weights = self._stratify_anchor_negative_weights(cosine, weights)
+            row_weight = weights.sum(dim=1)
+            usable = row_weight > 1.0e-12
+            if not usable.any():
+                return zero, metrics
+
+        logits = (cosine / self.tau) + torch.log(weights.clamp_min(1.0e-12))
+        logits = logits.masked_fill(weights <= 1.0e-12, -1.0e9)
+        row_loss = torch.logsumexp(logits, dim=1) - torch.log(row_weight.clamp_min(1.0e-12))
+
+        gate = torch.ones_like(row_loss)
+        if (gated or stable) and pos_mask.any():
+            pos_weights = pos_mask.float()
+            pos_count = pos_weights.sum(dim=1)
+            has_pos = pos_count > 1.0e-12
+            pos_center = (cosine * pos_weights).sum(dim=1) / pos_count.clamp_min(1.0e-12)
+            neg_center = (cosine * weights).sum(dim=1) / row_weight.clamp_min(1.0e-12)
+            separation_gate = torch.sigmoid((pos_center - neg_center) / self.anchor_gate_temperature)
+            if stable:
+                pos_var = ((cosine - pos_center.view(-1, 1)).pow(2) * pos_weights).sum(dim=1)
+                pos_var = pos_var / pos_count.clamp_min(1.0e-12)
+                stability_gate = torch.sigmoid((pos_center - pos_var - self.hard_margin) / self.anchor_gate_temperature)
+                anchor_gate = separation_gate * stability_gate
+            else:
+                anchor_gate = separation_gate
+            gate = torch.where(
+                has_pos,
+                anchor_gate,
+                torch.zeros_like(row_loss),
+            ).detach()
+            usable = usable & has_pos
+            if thresholded and self.ambiguous_negative_suppression > 0.0:
+                usable = usable & (gate >= self.ambiguous_negative_suppression)
+        if not usable.any():
+            return zero, metrics
+
+        if self.negative_anchor_budget > 0.0:
+            row_loss = torch.minimum(row_loss, torch.full_like(row_loss, self.negative_anchor_budget))
+        loss = (gate[usable] * row_loss[usable]).mean()
+        metrics[metric_name] = float(loss.detach().cpu())
+        metrics[f"{metric_name}_anchors"] = float(usable.detach().sum().cpu())
+        metrics[f"{metric_name}_gate_mean"] = float(gate[usable].detach().mean().cpu())
+        return loss, metrics
+
+    def _stratify_anchor_negative_weights(self, cosine: torch.Tensor, weights: torch.Tensor) -> torch.Tensor:
+        balanced = torch.zeros_like(weights)
+        for row_idx in range(weights.size(0)):
+            active = weights[row_idx] > 1.0e-12
+            count = int(active.detach().sum().cpu())
+            if count == 0:
+                continue
+            active_idx = active.nonzero(as_tuple=False).flatten()
+            order = torch.argsort(cosine[row_idx, active_idx], descending=False)
+            sorted_idx = active_idx[order]
+            splits = [
+                sorted_idx[: max(1, count // 3)],
+                sorted_idx[max(1, count // 3) : max(2, (2 * count) // 3)],
+                sorted_idx[max(2, (2 * count) // 3) :],
+            ]
+            non_empty = [idx for idx in splits if idx.numel() > 0]
+            if not non_empty:
+                continue
+            bin_mass = 1.0 / float(len(non_empty))
+            for idx in non_empty:
+                bin_weights = weights[row_idx, idx]
+                total = bin_weights.sum().clamp_min(1.0e-12)
+                balanced[row_idx, idx] = bin_mass * bin_weights / total
+        return balanced
 
     def _debiased_negative_uniformity_loss(
         self,
@@ -1951,6 +3788,109 @@ class WLContrastiveLoss(nn.Module):
         metrics["gated_ranked_negative_gate_mean"] = float(gate[usable].detach().mean().cpu())
         return loss, metrics
 
+    def _curriculum_diverse_negative_margin_loss(
+        self,
+        z: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+        reliability_weights: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        metrics = {
+            "curriculum_diverse_negative_margin": 0.0,
+            "curriculum_diverse_negative_margin_anchors": 0.0,
+            "curriculum_diverse_negative_margin_pairs": 0.0,
+            "curriculum_diverse_negative_gate_mean": 0.0,
+        }
+        weights = reliability_weights.to(dtype=z.dtype).clamp(min=0.0) * neg_mask.float()
+        weights = weights.masked_fill(torch.eye(z.size(0), dtype=torch.bool, device=z.device), 0.0)
+        if not pos_mask.any() or weights.detach().sum().item() <= 1.0e-12:
+            return zero, metrics
+
+        cosine = z @ z.t()
+        pos_weights = pos_mask.float()
+        pos_count = pos_weights.sum(dim=1)
+        row_weight = weights.sum(dim=1)
+        usable = (pos_count > 1.0e-12) & (row_weight > 1.0e-12)
+        if not usable.any():
+            return zero, metrics
+
+        pos_center = (cosine * pos_weights).sum(dim=1) / pos_count.clamp_min(1.0e-12)
+        neg_center = (cosine * weights).sum(dim=1) / row_weight.clamp_min(1.0e-12)
+        gate = torch.sigmoid((pos_center - neg_center) / self.anchor_gate_temperature).detach()
+
+        k = min(max(1, int(self.negative_noise_samples)), max(1, z.size(0) - 1))
+        score = cosine.detach() + torch.log(weights.clamp_min(1.0e-12))
+        score = score.masked_fill(weights <= 1.0e-12, -1.0e9)
+        top_values, top_idx = torch.topk(score, k=k, dim=1)
+        selected = torch.zeros_like(weights)
+        top_weights = weights.gather(1, top_idx) * (top_values > -1.0e8).to(dtype=z.dtype)
+        selected.scatter_(1, top_idx, top_weights)
+
+        selected_weight = selected.sum(dim=1)
+        usable = usable & (selected_weight > 1.0e-12)
+        if not usable.any():
+            return zero, metrics
+
+        boundary = (pos_center - self.hard_margin).view(-1, 1)
+        violation = F.relu(cosine - boundary).pow(2)
+        per_anchor = (selected * violation).sum(dim=1) / selected_weight.clamp_min(1.0e-12)
+        if self.negative_anchor_budget > 0.0:
+            per_anchor = torch.minimum(per_anchor, torch.full_like(per_anchor, self.negative_anchor_budget))
+        loss = (gate[usable] * per_anchor[usable]).mean()
+        metrics["curriculum_diverse_negative_margin"] = float(loss.detach().cpu())
+        metrics["curriculum_diverse_negative_margin_anchors"] = float(usable.detach().sum().cpu())
+        metrics["curriculum_diverse_negative_margin_pairs"] = float((selected > 1.0e-12).detach().sum().cpu())
+        metrics["curriculum_diverse_negative_gate_mean"] = float(gate[usable].detach().mean().cpu())
+        return loss, metrics
+
+    def _stable_anchor_negative_margin_loss(
+        self,
+        z: torch.Tensor,
+        pos_mask: torch.Tensor,
+        neg_mask: torch.Tensor,
+        reliability_weights: torch.Tensor,
+        zero: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        metrics = {
+            "stable_anchor_negative_margin": 0.0,
+            "stable_anchor_negative_margin_anchors": 0.0,
+            "stable_anchor_negative_margin_pairs": 0.0,
+            "stable_anchor_negative_gate_mean": 0.0,
+        }
+        weights = reliability_weights.to(dtype=z.dtype).clamp(min=0.0) * neg_mask.float()
+        weights = weights.masked_fill(torch.eye(z.size(0), dtype=torch.bool, device=z.device), 0.0)
+        if not pos_mask.any() or weights.detach().sum().item() <= 1.0e-12:
+            return zero, metrics
+
+        cosine = z @ z.t()
+        pos_weights = pos_mask.float()
+        pos_count = pos_weights.sum(dim=1)
+        row_weight = weights.sum(dim=1)
+        usable = (pos_count > 1.0e-12) & (row_weight > 1.0e-12)
+        if not usable.any():
+            return zero, metrics
+
+        pos_center = (cosine * pos_weights).sum(dim=1) / pos_count.clamp_min(1.0e-12)
+        pos_var = ((cosine - pos_center.view(-1, 1)).pow(2) * pos_weights).sum(dim=1)
+        pos_var = pos_var / pos_count.clamp_min(1.0e-12)
+        neg_center = (cosine * weights).sum(dim=1) / row_weight.clamp_min(1.0e-12)
+        separation_gate = torch.sigmoid((pos_center - neg_center) / self.anchor_gate_temperature)
+        stability_gate = torch.sigmoid((pos_center - pos_var - self.hard_margin) / self.anchor_gate_temperature)
+        gate = (separation_gate * stability_gate).detach()
+
+        boundary = (pos_center - pos_var.clamp_min(1.0e-12).sqrt() - self.hard_margin).view(-1, 1)
+        violation = F.relu(cosine - boundary).pow(2)
+        per_anchor = (weights * violation).sum(dim=1) / row_weight.clamp_min(1.0e-12)
+        if self.negative_anchor_budget > 0.0:
+            per_anchor = torch.minimum(per_anchor, torch.full_like(per_anchor, self.negative_anchor_budget))
+        loss = (gate[usable] * per_anchor[usable]).mean()
+        metrics["stable_anchor_negative_margin"] = float(loss.detach().cpu())
+        metrics["stable_anchor_negative_margin_anchors"] = float(usable.detach().sum().cpu())
+        metrics["stable_anchor_negative_margin_pairs"] = float((weights > 1.0e-12).detach().sum().cpu())
+        metrics["stable_anchor_negative_gate_mean"] = float(gate[usable].detach().mean().cpu())
+        return loss, metrics
+
     def _mochi_hard_mixup_loss(
         self,
         z: torch.Tensor,
@@ -2038,6 +3978,22 @@ class WLContrastiveLoss(nn.Module):
             "random_noise_pairs": 0.0,
             "hard_noise": 0.0,
             "hard_noise_pairs": 0.0,
+            "stable_filtered_hard_noise": 0.0,
+            "stable_filtered_hard_noise_pairs": 0.0,
+            "stable_filtered_hard_noise_gate_mean": 0.0,
+            "stable_filtered_hard_noise_active_anchors": 0.0,
+            "contextual_semihard_noise": 0.0,
+            "contextual_semihard_noise_pairs": 0.0,
+            "contextual_semihard_noise_anchors": 0.0,
+            "contextual_semihard_noise_selected_pairs": 0.0,
+            "contextual_semihard_noise_semantic_weight_mean": 0.0,
+            "contextual_semihard_noise_cosine_mean": 0.0,
+            "contextual_bandpass_noise": 0.0,
+            "contextual_bandpass_noise_pairs": 0.0,
+            "contextual_bandpass_noise_anchors": 0.0,
+            "contextual_bandpass_noise_selected_pairs": 0.0,
+            "contextual_bandpass_noise_semantic_weight_mean": 0.0,
+            "contextual_bandpass_noise_cosine_mean": 0.0,
             "dimdrop_noise": 0.0,
             "dimdrop_noise_pairs": 0.0,
             "dimdrop_dims": 0.0,
@@ -2055,6 +4011,10 @@ class WLContrastiveLoss(nn.Module):
             "adaptive_dim_projected_noise_pairs": 0.0,
             "adaptive_dim_projected_noise_accept_rate": 0.0,
             "adaptive_dim_projected_dims": 0.0,
+            "prototype_guarded_adaptive_dim_projected_noise": 0.0,
+            "prototype_guarded_adaptive_dim_projected_noise_pairs": 0.0,
+            "prototype_guarded_adaptive_dim_projected_noise_accept_rate": 0.0,
+            "prototype_guarded_adaptive_dim_projected_dims": 0.0,
             "balanced_hard_mixup": 0.0,
             "balanced_hard_mixup_pairs": 0.0,
             "balanced_hard_mixup_classes": 0.0,
@@ -2063,12 +4023,33 @@ class WLContrastiveLoss(nn.Module):
             "compact_prototype_margin": 0.0,
             "compact_prototype_compactness": 0.0,
             "compact_prototype_pairs": 0.0,
+            "positive_prototype_compactness": 0.0,
+            "positive_prototype_compactness_classes": 0.0,
             "prototype_nce": 0.0,
             "prototype_nce_classes": 0.0,
             "balanced_prototype_nce": 0.0,
             "balanced_prototype_nce_classes": 0.0,
+            "contextual_negative_prototype_nce": 0.0,
+            "contextual_negative_prototype_nce_anchors": 0.0,
+            "contextual_negative_prototype_nce_prototypes": 0.0,
+            "contextual_negative_prototype_nce_semantic_mass": 0.0,
             "negative_uniformity": 0.0,
             "negative_uniformity_pairs": 0.0,
+            "anchor_negative_uniformity": 0.0,
+            "anchor_negative_uniformity_anchors": 0.0,
+            "anchor_negative_uniformity_gate_mean": 0.0,
+            "gated_anchor_negative_uniformity": 0.0,
+            "gated_anchor_negative_uniformity_anchors": 0.0,
+            "gated_anchor_negative_uniformity_gate_mean": 0.0,
+            "stable_gated_anchor_negative_uniformity": 0.0,
+            "stable_gated_anchor_negative_uniformity_anchors": 0.0,
+            "stable_gated_anchor_negative_uniformity_gate_mean": 0.0,
+            "thresholded_stable_gated_anchor_negative_uniformity": 0.0,
+            "thresholded_stable_gated_anchor_negative_uniformity_anchors": 0.0,
+            "thresholded_stable_gated_anchor_negative_uniformity_gate_mean": 0.0,
+            "stratified_stable_gated_anchor_negative_uniformity": 0.0,
+            "stratified_stable_gated_anchor_negative_uniformity_anchors": 0.0,
+            "stratified_stable_gated_anchor_negative_uniformity_gate_mean": 0.0,
             "supervised_supcon": 0.0,
             "supervised_supcon_anchors": 0.0,
             "reliable_negative_separation": 0.0,
@@ -2090,6 +4071,14 @@ class WLContrastiveLoss(nn.Module):
             "gated_ranked_negative_margin": 0.0,
             "gated_ranked_negative_margin_anchors": 0.0,
             "gated_ranked_negative_gate_mean": 0.0,
+            "curriculum_diverse_negative_margin": 0.0,
+            "curriculum_diverse_negative_margin_anchors": 0.0,
+            "curriculum_diverse_negative_margin_pairs": 0.0,
+            "curriculum_diverse_negative_gate_mean": 0.0,
+            "stable_anchor_negative_margin": 0.0,
+            "stable_anchor_negative_margin_anchors": 0.0,
+            "stable_anchor_negative_margin_pairs": 0.0,
+            "stable_anchor_negative_gate_mean": 0.0,
             "mochi_hard_mixup": 0.0,
             "mochi_hard_mixup_pairs": 0.0,
         }
@@ -2118,6 +4107,39 @@ class WLContrastiveLoss(nn.Module):
             metrics["hard_noise"] = float(loss.detach().cpu())
             metrics["hard_noise_pairs"] = count
 
+        if "stable_filtered_hard_noise" in self.negative_schemes and self.hard_negative_noise_weight > 0.0:
+            stable_weights, stable_metrics = self._stable_hard_noise_weights(
+                z,
+                pos_mask,
+                hard_pair_weights,
+                reliability_weights,
+            )
+            loss, count = self._noise_margin_loss(z, stable_weights, zero)
+            total = total + self.hard_negative_noise_weight * loss
+            metrics["stable_filtered_hard_noise"] = float(loss.detach().cpu())
+            metrics["stable_filtered_hard_noise_pairs"] = count
+            metrics.update(stable_metrics)
+
+        for scheme, bandpass in (
+            ("contextual_semihard_noise", False),
+            ("contextual_bandpass_noise", True),
+        ):
+            if scheme not in self.negative_schemes or self.hard_negative_noise_weight <= 0.0:
+                continue
+            semantic_weights, semantic_metrics = self._contextual_semihard_weights(
+                z,
+                pos_mask,
+                neg_mask,
+                hard_pair_weights,
+                reliability_weights,
+                bandpass=bandpass,
+            )
+            loss, count = self._noise_margin_loss(z, semantic_weights, zero)
+            total = total + self.hard_negative_noise_weight * loss
+            metrics[scheme] = float(loss.detach().cpu())
+            metrics[f"{scheme}_pairs"] = count
+            metrics.update(semantic_metrics)
+
         if "projected_hard_noise" in self.negative_schemes and self.projected_negative_weight > 0.0:
             loss, projected_metrics = self._projected_hard_noise_loss(z, y, neg_mask, hard_pair_weights, zero)
             total = total + self.projected_negative_weight * loss
@@ -2141,6 +4163,11 @@ class WLContrastiveLoss(nn.Module):
             total = total + self.projected_negative_weight * loss
             metrics.update(compact_proto_metrics)
 
+        if "positive_prototype_compactness" in self.negative_schemes and self.projected_negative_weight > 0.0:
+            loss, positive_compact_metrics = self._positive_prototype_compactness_loss(z, y, zero)
+            total = total + self.projected_negative_weight * loss
+            metrics.update(positive_compact_metrics)
+
         if "prototype_nce" in self.negative_schemes and self.projected_negative_weight > 0.0:
             loss, proto_nce_metrics = self._prototype_nce_loss(z, y, zero)
             total = total + self.projected_negative_weight * loss
@@ -2151,10 +4178,99 @@ class WLContrastiveLoss(nn.Module):
             total = total + self.projected_negative_weight * loss
             metrics.update(balanced_proto_nce_metrics)
 
+        if "contextual_negative_prototype_nce" in self.negative_schemes and self.projected_negative_weight > 0.0:
+            loss, contextual_proto_metrics = self._contextual_negative_prototype_nce_loss(
+                z,
+                y,
+                pos_mask,
+                neg_mask,
+                hard_pair_weights,
+                zero,
+            )
+            total = total + self.projected_negative_weight * loss
+            metrics.update(contextual_proto_metrics)
+
         if "negative_uniformity" in self.negative_schemes and self.projected_negative_weight > 0.0:
             loss, uniform_metrics = self._negative_uniformity_loss(z, neg_mask, zero)
             total = total + self.projected_negative_weight * loss
             metrics.update(uniform_metrics)
+
+        if "anchor_negative_uniformity" in self.negative_schemes and self.projected_negative_weight > 0.0:
+            loss, anchor_uniform_metrics = self._anchored_negative_uniformity_loss(
+                z,
+                pos_mask,
+                neg_mask,
+                reliability_weights,
+                zero,
+                gated=False,
+                stable=False,
+                thresholded=False,
+            )
+            total = total + self.projected_negative_weight * loss
+            metrics.update(anchor_uniform_metrics)
+
+        if "gated_anchor_negative_uniformity" in self.negative_schemes and self.projected_negative_weight > 0.0:
+            loss, gated_anchor_uniform_metrics = self._anchored_negative_uniformity_loss(
+                z,
+                pos_mask,
+                neg_mask,
+                reliability_weights,
+                zero,
+                gated=True,
+                stable=False,
+                thresholded=False,
+            )
+            total = total + self.projected_negative_weight * loss
+            metrics.update(gated_anchor_uniform_metrics)
+
+        if "stable_gated_anchor_negative_uniformity" in self.negative_schemes and self.projected_negative_weight > 0.0:
+            loss, stable_anchor_uniform_metrics = self._anchored_negative_uniformity_loss(
+                z,
+                pos_mask,
+                neg_mask,
+                reliability_weights,
+                zero,
+                gated=True,
+                stable=True,
+                thresholded=False,
+            )
+            total = total + self.projected_negative_weight * loss
+            metrics.update(stable_anchor_uniform_metrics)
+
+        if (
+            "thresholded_stable_gated_anchor_negative_uniformity" in self.negative_schemes
+            and self.projected_negative_weight > 0.0
+        ):
+            loss, thresholded_anchor_uniform_metrics = self._anchored_negative_uniformity_loss(
+                z,
+                pos_mask,
+                neg_mask,
+                reliability_weights,
+                zero,
+                gated=True,
+                stable=True,
+                thresholded=True,
+            )
+            total = total + self.projected_negative_weight * loss
+            metrics.update(thresholded_anchor_uniform_metrics)
+
+        if (
+            "stratified_stable_gated_anchor_negative_uniformity" in self.negative_schemes
+            and self.projected_negative_weight > 0.0
+        ):
+            loss, stratified_anchor_uniform_metrics = self._anchored_negative_uniformity_loss(
+                z,
+                pos_mask,
+                neg_mask,
+                reliability_weights,
+                zero,
+                gated=True,
+                stable=True,
+                thresholded=False,
+                stratified=True,
+            )
+            total = total + self.projected_negative_weight * loss
+            metrics.update(stratified_anchor_uniform_metrics)
 
         if "supervised_supcon" in self.negative_schemes and self.projected_negative_weight > 0.0:
             loss, supcon_metrics = self._supervised_supcon_loss(z, pos_mask, valid, zero)
@@ -2209,6 +4325,28 @@ class WLContrastiveLoss(nn.Module):
             total = total + self.projected_negative_weight * loss
             metrics.update(gated_metrics)
 
+        if "curriculum_diverse_negative_margin" in self.negative_schemes and self.projected_negative_weight > 0.0:
+            loss, curriculum_metrics = self._curriculum_diverse_negative_margin_loss(
+                z,
+                pos_mask,
+                neg_mask,
+                reliability_weights,
+                zero,
+            )
+            total = total + self.projected_negative_weight * loss
+            metrics.update(curriculum_metrics)
+
+        if "stable_anchor_negative_margin" in self.negative_schemes and self.projected_negative_weight > 0.0:
+            loss, stable_metrics = self._stable_anchor_negative_margin_loss(
+                z,
+                pos_mask,
+                neg_mask,
+                reliability_weights,
+                zero,
+            )
+            total = total + self.projected_negative_weight * loss
+            metrics.update(stable_metrics)
+
         if "mochi_hard_mixup" in self.negative_schemes and self.projected_negative_weight > 0.0:
             weights = torch.maximum(hard_pair_weights, reliability_weights.detach() * neg_mask.float())
             loss, mochi_metrics = self._mochi_hard_mixup_loss(z, y, neg_mask, weights, zero)
@@ -2261,6 +4399,28 @@ class WLContrastiveLoss(nn.Module):
             total = total + self.dimdrop_negative_weight * loss
             metrics.update(adaptive_metrics)
             metrics["adaptive_dim_projected_dims"] = float(important_mask.detach().sum().cpu())
+
+        if (
+            "prototype_guarded_adaptive_dim_projected_noise" in self.negative_schemes
+            and self.dimdrop_negative_weight > 0.0
+        ):
+            dim_scale, important_mask = self._adaptive_dimension_scale(z, y, valid, pos_mask, zero)
+            proto_reliability = self._prototype_reliability_weights(z, y, neg_mask)
+            guarded_weights = reliability_weights.detach().clamp(min=0.0) * proto_reliability
+            if hard_pair_weights.detach().sum().item() > 1.0e-12:
+                guarded_weights = torch.maximum(guarded_weights, hard_pair_weights * proto_reliability)
+            loss, guarded_metrics = self._projected_filtered_noise_loss(
+                z,
+                y,
+                neg_mask,
+                guarded_weights,
+                zero,
+                metric_prefix="prototype_guarded_adaptive_dim_projected_noise",
+                dim_scale=dim_scale,
+            )
+            total = total + self.dimdrop_negative_weight * loss
+            metrics.update(guarded_metrics)
+            metrics["prototype_guarded_adaptive_dim_projected_dims"] = float(important_mask.detach().sum().cpu())
         return total, metrics
 
     def _forward_learned(
@@ -2274,13 +4434,189 @@ class WLContrastiveLoss(nn.Module):
         neg_mask: torch.Tensor,
         base_logits: torch.Tensor,
         zero: torch.Tensor,
+        class_logits: torch.Tensor | None,
+        semantic_features: torch.Tensor | None,
     ) -> tuple[torch.Tensor, dict[str, float]]:
         assert self.affinity_mlp is not None
         pair_features = self.pair_features[ids][:, ids]
         pair_logits = self.affinity_mlp(pair_features).squeeze(-1)
         pair_affinity = torch.sigmoid(pair_logits).masked_fill(~valid, 0.0)
 
-        log_prob = base_logits - torch.logsumexp(base_logits, dim=1, keepdim=True)
+        infonce_metrics: dict[str, float] = {}
+        infonce_reliable_importance = "contextual_infonce_reliable_importance" in self.negative_schemes
+        infonce_bandpass_importance = "contextual_infonce_bandpass_importance" in self.negative_schemes
+        infonce_importance = "contextual_infonce_importance" in self.negative_schemes
+        infonce_bandpass = "contextual_infonce_bandpass" in self.negative_schemes
+        infonce_topk = "contextual_infonce_topk" in self.negative_schemes
+        infonce_positive_band = "contextual_infonce_positive_band" in self.negative_schemes
+        infonce_adaptive_band = "contextual_infonce_adaptive_band" in self.negative_schemes
+        infonce_lcb_band = "contextual_infonce_lcb_band" in self.negative_schemes
+        infonce_lcb_consistent = "contextual_infonce_lcb_consistent" in self.negative_schemes
+        infonce_quantile_consistent = "contextual_infonce_quantile_consistent" in self.negative_schemes
+        infonce_curriculum_band = "contextual_infonce_curriculum_band" in self.negative_schemes
+        infonce_adaptive_sparse = "contextual_infonce_adaptive_sparse" in self.negative_schemes
+        infonce_lcb_sparse = "contextual_infonce_lcb_sparse" in self.negative_schemes
+        infonce_lcb_sparse_consistent = "contextual_infonce_lcb_sparse_consistent" in self.negative_schemes
+        infonce_lcb_kernel_consistent = "contextual_infonce_lcb_kernel_consistent" in self.negative_schemes
+        infonce_positive_strata = "contextual_infonce_positive_strata" in self.negative_schemes
+        infonce_false_negative = "contextual_infonce_false_negative_suppression" in self.negative_schemes
+        infonce_density_ratio = "contextual_infonce_density_ratio" in self.negative_schemes
+        infonce_debiased_ratio = "contextual_infonce_debiased_ratio" in self.negative_schemes
+        infonce_consistent_debiased = "contextual_infonce_consistent_debiased" in self.negative_schemes
+        progcl_relative = "contextual_progcl_relative_weight" in self.negative_schemes
+        progcl_absolute = "contextual_progcl_absolute_weight" in self.negative_schemes
+        infonce_stratified = self._contextual_stratified_kind()
+        contrastive_logits = base_logits
+        semantic_margin_importance: torch.Tensor | None = None
+        if infonce_lcb_sparse_consistent:
+            importance, infonce_metrics = self._contextual_lcb_sparse_importance(
+                pair_affinity,
+                pos_mask,
+                neg_mask,
+            )
+            contrastive_logits = contrastive_logits + torch.log(importance)
+            semantic_margin_importance = importance.detach()
+        elif infonce_lcb_kernel_consistent:
+            importance, infonce_metrics = self._contextual_lcb_kernel_importance(
+                pair_affinity,
+                pos_mask,
+                neg_mask,
+            )
+            contrastive_logits = contrastive_logits + torch.log(importance)
+            semantic_margin_importance = importance.detach()
+        elif infonce_consistent_debiased:
+            importance, infonce_metrics = self._contextual_consistent_debiased_importance(
+                pair_affinity,
+                pos_mask,
+                neg_mask,
+            )
+            contrastive_logits = contrastive_logits + torch.log(importance)
+            semantic_margin_importance = importance.detach()
+        elif infonce_debiased_ratio:
+            importance, infonce_metrics = self._contextual_debiased_ratio_importance(
+                pair_affinity,
+                pos_mask,
+                neg_mask,
+            )
+            contrastive_logits = contrastive_logits + torch.log(importance)
+        elif infonce_density_ratio:
+            importance, infonce_metrics = self._contextual_density_ratio_importance(
+                pair_affinity,
+                pos_mask,
+                neg_mask,
+            )
+            contrastive_logits = contrastive_logits + torch.log(importance)
+        elif infonce_lcb_sparse:
+            importance, infonce_metrics = self._contextual_lcb_sparse_importance(
+                pair_affinity,
+                pos_mask,
+                neg_mask,
+            )
+            contrastive_logits = contrastive_logits + torch.log(importance)
+        elif infonce_adaptive_sparse:
+            importance, infonce_metrics = self._contextual_adaptive_sparse_importance(
+                pair_affinity,
+                pos_mask,
+                neg_mask,
+            )
+            contrastive_logits = contrastive_logits + torch.log(importance)
+        elif progcl_relative or progcl_absolute:
+            importance, infonce_metrics = self._contextual_progcl_importance(
+                z,
+                pair_affinity,
+                pos_mask,
+                neg_mask,
+                relative=progcl_relative,
+            )
+            contrastive_logits = contrastive_logits + torch.log(importance)
+        elif infonce_false_negative:
+            importance, infonce_metrics = self._contextual_false_negative_importance(
+                pair_affinity,
+                pos_mask,
+                neg_mask,
+            )
+            contrastive_logits = contrastive_logits + torch.log(importance)
+        elif infonce_positive_strata:
+            importance, infonce_metrics = self._contextual_positive_strata_importance(
+                pair_affinity,
+                pos_mask,
+                neg_mask,
+            )
+            contrastive_logits = contrastive_logits + torch.log(importance)
+        elif infonce_stratified is not None:
+            importance, infonce_metrics = self._contextual_infonce_stratified_importance(
+                pair_affinity,
+                neg_mask,
+                kind=infonce_stratified,
+            )
+            contrastive_logits = contrastive_logits + torch.log(importance)
+        elif infonce_reliable_importance or infonce_bandpass_importance or infonce_importance:
+            importance, infonce_metrics = self._contextual_infonce_importance(
+                pair_affinity,
+                neg_mask,
+                bandpass=infonce_bandpass_importance,
+                reliable=infonce_reliable_importance,
+            )
+            contrastive_logits = contrastive_logits + torch.log(importance)
+        elif infonce_curriculum_band or infonce_quantile_consistent or infonce_lcb_consistent or infonce_lcb_band or infonce_adaptive_band or infonce_positive_band or infonce_bandpass or infonce_topk:
+            if infonce_curriculum_band:
+                sampled_negatives, infonce_metrics = self._contextual_curriculum_band_mask(
+                    pair_affinity,
+                    pos_mask,
+                    neg_mask,
+                )
+            elif infonce_quantile_consistent:
+                sampled_negatives, infonce_metrics = self._contextual_quantile_band_mask(
+                    pair_affinity,
+                    pos_mask,
+                    neg_mask,
+                )
+                semantic_margin_importance = sampled_negatives.float().detach()
+            elif infonce_lcb_consistent or infonce_lcb_band:
+                sampled_negatives, infonce_metrics = self._contextual_lcb_band_mask(
+                    pair_affinity,
+                    pos_mask,
+                    neg_mask,
+                )
+                if infonce_lcb_consistent:
+                    semantic_margin_importance = sampled_negatives.float().detach()
+            elif infonce_adaptive_band:
+                sampled_negatives, infonce_metrics = self._contextual_adaptive_band_mask(
+                    pair_affinity,
+                    pos_mask,
+                    neg_mask,
+                )
+            elif infonce_positive_band:
+                sampled_negatives, infonce_metrics = self._contextual_positive_band_mask(
+                    pair_affinity,
+                    pos_mask,
+                    neg_mask,
+                )
+            else:
+                sampled_negatives, infonce_metrics = self._contextual_infonce_negative_mask(
+                    pair_affinity,
+                    neg_mask,
+                    bandpass=infonce_bandpass,
+                )
+            contrastive_valid = pos_mask | sampled_negatives
+            contrastive_logits = contrastive_logits.masked_fill(~contrastive_valid, -1.0e9)
+
+        log_denom = torch.logsumexp(contrastive_logits, dim=1)
+        memory_kind = self._contextual_memory_kind()
+        if memory_kind is not None:
+            with torch.no_grad():
+                memory_features = self.pair_features[ids]
+                memory_affinity = torch.sigmoid(self.affinity_mlp(memory_features).squeeze(-1))
+            memory_lse, memory_metrics = self._contextual_memory_logsumexp(
+                z,
+                y,
+                ids,
+                memory_affinity,
+                neg_mask.sum(dim=1),
+            )
+            log_denom = torch.logaddexp(log_denom, memory_lse)
+            infonce_metrics.update(memory_metrics)
+        log_prob = contrastive_logits - log_denom.view(-1, 1)
         pos_scores = pair_affinity * pos_mask.float()
         pos_norm = pos_scores.sum(dim=1, keepdim=True)
         usable = pos_norm.squeeze(1) > 1.0e-12
@@ -2307,6 +4643,8 @@ class WLContrastiveLoss(nn.Module):
             affinity_supervision = zero
 
         hard_pair_weight = F.relu((pair_affinity - 0.5) / 0.5) * neg_mask.float()
+        if semantic_margin_importance is not None:
+            hard_pair_weight = hard_pair_weight * semantic_margin_importance
         if "ambiguous_hard_filter" in self.negative_schemes and self.ambiguous_negative_suppression > 0.0:
             hard_pair_weight = hard_pair_weight * (1.0 - self.ambiguous_negative_suppression * pair_affinity.detach())
         hard_pair_mask = neg_mask & (hard_pair_weight > 1.0e-12)
@@ -2330,11 +4668,160 @@ class WLContrastiveLoss(nn.Module):
             (1.0 - pair_affinity.detach()).clamp(min=self.reliable_negative_floor).pow(self.reliable_negative_power),
             zero,
         )
+
+        triplet = zero
+        triplet_metrics: dict[str, float] = {}
+        if "contextual_semantic_triplet" in self.negative_schemes and self.semantic_negative_mix > 0.0:
+            triplet, triplet_metrics = self._contextual_semantic_triplet_loss(
+                z,
+                pair_affinity.detach(),
+                pos_mask,
+                neg_mask,
+                zero,
+            )
+        encoder_triplet = zero
+        encoder_triplet_metrics: dict[str, float] = {}
+        if (
+            "contextual_semantic_encoder_triplet" in self.negative_schemes
+            and self.semantic_negative_mix > 0.0
+            and semantic_features is not None
+        ):
+            encoder_triplet, raw_encoder_metrics = self._contextual_semantic_triplet_loss(
+                F.normalize(semantic_features, dim=-1),
+                pair_affinity.detach(),
+                pos_mask,
+                neg_mask,
+                zero,
+            )
+            encoder_triplet_metrics = {
+                name.replace("contextual_semantic_triplet", "contextual_semantic_encoder_triplet"): value
+                for name, value in raw_encoder_metrics.items()
+            }
+        semantic_mixup = zero
+        semantic_mixup_metrics: dict[str, float] = {}
+        semantic_mixup_weight = self.semantic_negative_mix
+        curriculum_semantic_mixup = "contextual_semantic_curriculum_mixup_nce" in self.negative_schemes
+        stopgrad_semantic_mixup = "contextual_semantic_stopgrad_mixup_nce" in self.negative_schemes
+        if curriculum_semantic_mixup:
+            semantic_mixup_weight *= min(1.0, max(0.0, float(self.semantic_training_progress)))
+        if (
+            {
+                "contextual_semantic_mixup_nce",
+                "contextual_semantic_curriculum_mixup_nce",
+                "contextual_semantic_stopgrad_mixup_nce",
+            }
+            & self.negative_schemes
+            and semantic_mixup_weight > 0.0
+        ):
+            semantic_mixup, semantic_mixup_metrics = self._contextual_semantic_mixup_nce_loss(
+                z,
+                pair_affinity.detach(),
+                pos_mask,
+                neg_mask,
+                zero,
+                stop_gradient=stopgrad_semantic_mixup,
+            )
+            if curriculum_semantic_mixup:
+                semantic_mixup_metrics["contextual_semantic_curriculum_mixup_nce_scale"] = float(
+                    semantic_mixup_weight
+                )
+        semantic_bridge_mixup = zero
+        semantic_bridge_mixup_metrics: dict[str, float] = {}
+        stopgrad_bridge_mixup = (
+            "contextual_semantic_bridge_stopgrad_mixup_nce" in self.negative_schemes
+        )
+        if (
+            {
+                "contextual_semantic_bridge_mixup_nce",
+                "contextual_semantic_bridge_stopgrad_mixup_nce",
+            }
+            & self.negative_schemes
+            and self.semantic_negative_mix > 0.0
+        ):
+            semantic_bridge_mixup, semantic_bridge_mixup_metrics = (
+                self._contextual_semantic_bridge_mixup_nce_loss(
+                    z,
+                    pair_affinity.detach(),
+                    pos_mask,
+                    neg_mask,
+                    zero,
+                    stop_gradient=stopgrad_bridge_mixup,
+                )
+            )
+        semantic_adaptive_margin = zero
+        semantic_adaptive_margin_metrics: dict[str, float] = {}
+        if "contextual_semantic_adaptive_margin" in self.negative_schemes and self.semantic_negative_mix > 0.0:
+            semantic_adaptive_margin, semantic_adaptive_margin_metrics = (
+                self._contextual_semantic_adaptive_margin_loss(
+                    z,
+                    pair_affinity.detach(),
+                    neg_mask,
+                    zero,
+                )
+            )
+        semantic_logit_ranking = zero
+        semantic_logit_ranking_metrics: dict[str, float] = {}
+        semantic_logit_ranking_weight = self.semantic_negative_mix
+        curriculum_logit_ranking = (
+            "contextual_semantic_curriculum_logit_ranking" in self.negative_schemes
+        )
+        if curriculum_logit_ranking:
+            semantic_logit_ranking_weight *= min(
+                1.0,
+                max(0.0, float(self.semantic_training_progress)),
+            )
+        if (
+            {
+                "contextual_semantic_logit_ranking",
+                "contextual_semantic_curriculum_logit_ranking",
+            }
+            & self.negative_schemes
+            and semantic_logit_ranking_weight > 0.0
+            and class_logits is not None
+        ):
+            semantic_logit_ranking, semantic_logit_ranking_metrics = (
+                self._contextual_semantic_logit_ranking_loss(
+                    class_logits,
+                    y,
+                    pair_affinity.detach(),
+                    pos_mask,
+                    neg_mask,
+                    zero,
+                )
+            )
+            if curriculum_logit_ranking:
+                semantic_logit_ranking_metrics[
+                    "contextual_semantic_curriculum_logit_ranking_scale"
+                ] = float(semantic_logit_ranking_weight)
+        semantic_class_margin = zero
+        semantic_class_margin_metrics: dict[str, float] = {}
+        if (
+            "contextual_semantic_class_margin" in self.negative_schemes
+            and self.semantic_negative_mix > 0.0
+            and class_logits is not None
+        ):
+            semantic_class_margin, semantic_class_margin_metrics = (
+                self._contextual_semantic_class_margin_loss(
+                    class_logits,
+                    y,
+                    pair_affinity.detach(),
+                    pos_mask,
+                    neg_mask,
+                    zero,
+                )
+            )
         total = (
             contrastive
             + self.hard_margin_weight * hard_margin
             + self.affinity_supervision_weight * affinity_supervision
             + augmented
+            + self.semantic_negative_mix * triplet
+            + self.semantic_negative_mix * encoder_triplet
+            + semantic_mixup_weight * semantic_mixup
+            + self.semantic_negative_mix * semantic_bridge_mixup
+            + self.semantic_negative_mix * semantic_adaptive_margin
+            + semantic_logit_ranking_weight * semantic_logit_ranking
+            + self.semantic_negative_mix * semantic_class_margin
         )
         metrics = {
             "contrastive": float(contrastive.detach().cpu()),
@@ -2343,7 +4830,15 @@ class WLContrastiveLoss(nn.Module):
             "affinity_supervision": float(affinity_supervision.detach().cpu()),
             "affinity_mean": float(pair_affinity[valid].mean().detach().cpu()) if valid.any() else 0.0,
         }
+        metrics.update(infonce_metrics)
         metrics.update(aug_metrics)
+        metrics.update(triplet_metrics)
+        metrics.update(encoder_triplet_metrics)
+        metrics.update(semantic_mixup_metrics)
+        metrics.update(semantic_bridge_mixup_metrics)
+        metrics.update(semantic_adaptive_margin_metrics)
+        metrics.update(semantic_logit_ranking_metrics)
+        metrics.update(semantic_class_margin_metrics)
         return total, metrics
 
     @torch.no_grad()
@@ -2363,17 +4858,27 @@ class WLContrastiveLoss(nn.Module):
         affinity.fill_diagonal_(1.0)
         return affinity
 
-    def forward(self, z: torch.Tensor, y: torch.Tensor, matrix_id: torch.Tensor) -> tuple[torch.Tensor, dict[str, float]]:
+    def forward(
+        self,
+        z: torch.Tensor, # 经projector normalize后的图表示，【batch_size, feature dim】
+        y: torch.Tensor, # 图的类别标签，【batch_size, 1】，用于构建正负样本对
+        matrix_id: torch.Tensor,
+        class_logits: torch.Tensor | None = None, # 分类器输出的原始分数。【batch_size, num_classes】
+        semantic_features: torch.Tensor | None = None, # 生成 z 之前的图表示 h，不一定会用到
+    ) -> tuple[torch.Tensor, dict[str, float]]:
         batch_size = z.size(0)
         zero = z.sum() * 0.0
         if batch_size < 2:
-            return zero, {
+            self._update_contextual_memory(z, y.view(-1).long(), matrix_id.view(-1).long())
+            metrics = {
                 "contrastive": 0.0,
                 "hard_margin": 0.0,
                 "hard_pairs": 0.0,
                 "affinity_supervision": 0.0,
                 "affinity_mean": 0.0,
             }
+            metrics.update(self.order_scalar_metrics())
+            return zero, metrics
 
         ids = matrix_id.view(-1).long()
         y = y.view(-1).long()
@@ -2392,7 +4897,7 @@ class WLContrastiveLoss(nn.Module):
         base_logits = (cosine / self.tau).masked_fill(~valid, -1.0e9)
 
         if self.affinity_mode == "learned":
-            return self._forward_learned(
+            result = self._forward_learned(
                 z,
                 y,
                 ids,
@@ -2402,9 +4907,13 @@ class WLContrastiveLoss(nn.Module):
                 neg_mask,
                 base_logits,
                 zero,
+                class_logits,
+                semantic_features,
             )
+            self._update_contextual_memory(z, y, ids)
+            return result
 
-        anchor_scalers = self.class_scalers[y]
+        anchor_scalers = self.effective_class_scalers()[y]
         anchor_thresholds = self.hard_thresholds[y]
         contrastive_num = zero
         contrastive_den = zero
@@ -2413,6 +4922,8 @@ class WLContrastiveLoss(nn.Module):
         hard_pair_count = 0.0
         hard_noise_weights = torch.zeros_like(cosine)
         reliable_negative_weights = torch.zeros_like(cosine)
+        infonce_metric_sums: dict[str, float] = {}
+        infonce_metric_orders = 0
 
         for order_idx in range(batch_kernels.size(0)):
             scaler = anchor_scalers[:, order_idx].clamp(0.0, 1.0)
@@ -2442,7 +4953,190 @@ class WLContrastiveLoss(nn.Module):
                 hard_strength = hard_strength * (1.0 - self.ambiguous_negative_suppression * wl_pair.detach())
 
             logits = base_logits + self.hard_logit_boost * hard_strength
-            log_prob = logits - torch.logsumexp(logits, dim=1, keepdim=True)
+            infonce_reliable_importance = "contextual_infonce_reliable_importance" in self.negative_schemes
+            infonce_bandpass_importance = "contextual_infonce_bandpass_importance" in self.negative_schemes
+            infonce_importance = "contextual_infonce_importance" in self.negative_schemes
+            infonce_bandpass = "contextual_infonce_bandpass" in self.negative_schemes
+            infonce_topk = "contextual_infonce_topk" in self.negative_schemes
+            infonce_positive_band = "contextual_infonce_positive_band" in self.negative_schemes
+            infonce_adaptive_band = "contextual_infonce_adaptive_band" in self.negative_schemes
+            infonce_lcb_band = "contextual_infonce_lcb_band" in self.negative_schemes
+            infonce_lcb_consistent = "contextual_infonce_lcb_consistent" in self.negative_schemes
+            infonce_quantile_consistent = "contextual_infonce_quantile_consistent" in self.negative_schemes
+            infonce_curriculum_band = "contextual_infonce_curriculum_band" in self.negative_schemes
+            infonce_adaptive_sparse = "contextual_infonce_adaptive_sparse" in self.negative_schemes
+            infonce_lcb_sparse = "contextual_infonce_lcb_sparse" in self.negative_schemes
+            infonce_lcb_sparse_consistent = "contextual_infonce_lcb_sparse_consistent" in self.negative_schemes
+            infonce_lcb_kernel_consistent = "contextual_infonce_lcb_kernel_consistent" in self.negative_schemes
+            infonce_positive_strata = "contextual_infonce_positive_strata" in self.negative_schemes
+            infonce_false_negative = "contextual_infonce_false_negative_suppression" in self.negative_schemes
+            infonce_density_ratio = "contextual_infonce_density_ratio" in self.negative_schemes
+            infonce_debiased_ratio = "contextual_infonce_debiased_ratio" in self.negative_schemes
+            infonce_consistent_debiased = "contextual_infonce_consistent_debiased" in self.negative_schemes
+            progcl_relative = "contextual_progcl_relative_weight" in self.negative_schemes
+            progcl_absolute = "contextual_progcl_absolute_weight" in self.negative_schemes
+            infonce_stratified = self._contextual_stratified_kind()
+            order_infonce_metrics: dict[str, float] = {}
+            semantic_margin_importance: torch.Tensor | None = None
+            if infonce_lcb_sparse_consistent:
+                importance, order_infonce_metrics = self._contextual_lcb_sparse_importance(
+                    wl_pair,
+                    order_pos_mask,
+                    order_neg_mask,
+                )
+                logits = base_logits + self.hard_logit_boost * hard_strength * importance
+                logits = logits + torch.log(importance)
+                semantic_margin_importance = importance.detach()
+            elif infonce_lcb_kernel_consistent:
+                importance, order_infonce_metrics = self._contextual_lcb_kernel_importance(
+                    wl_pair,
+                    order_pos_mask,
+                    order_neg_mask,
+                )
+                logits = base_logits + self.hard_logit_boost * hard_strength * importance
+                logits = logits + torch.log(importance)
+                semantic_margin_importance = importance.detach()
+            elif infonce_consistent_debiased:
+                importance, order_infonce_metrics = self._contextual_consistent_debiased_importance(
+                    wl_pair,
+                    order_pos_mask,
+                    order_neg_mask,
+                )
+                logits = base_logits + self.hard_logit_boost * hard_strength * importance
+                logits = logits + torch.log(importance)
+                semantic_margin_importance = importance.detach()
+            elif infonce_debiased_ratio:
+                importance, order_infonce_metrics = self._contextual_debiased_ratio_importance(
+                    wl_pair,
+                    order_pos_mask,
+                    order_neg_mask,
+                )
+                logits = logits + torch.log(importance)
+            elif infonce_density_ratio:
+                importance, order_infonce_metrics = self._contextual_density_ratio_importance(
+                    wl_pair,
+                    order_pos_mask,
+                    order_neg_mask,
+                )
+                logits = logits + torch.log(importance)
+            elif infonce_lcb_sparse:
+                importance, order_infonce_metrics = self._contextual_lcb_sparse_importance(
+                    wl_pair,
+                    order_pos_mask,
+                    order_neg_mask,
+                )
+                logits = logits + torch.log(importance)
+            elif infonce_adaptive_sparse:
+                importance, order_infonce_metrics = self._contextual_adaptive_sparse_importance(
+                    wl_pair,
+                    order_pos_mask,
+                    order_neg_mask,
+                )
+                logits = logits + torch.log(importance)
+            elif progcl_relative or progcl_absolute:
+                importance, order_infonce_metrics = self._contextual_progcl_importance(
+                    z,
+                    wl_pair,
+                    order_pos_mask,
+                    order_neg_mask,
+                    relative=progcl_relative,
+                )
+                logits = logits + torch.log(importance)
+            elif infonce_false_negative:
+                importance, order_infonce_metrics = self._contextual_false_negative_importance(
+                    wl_pair,
+                    order_pos_mask,
+                    order_neg_mask,
+                )
+                logits = logits + torch.log(importance)
+            elif infonce_positive_strata:
+                importance, order_infonce_metrics = self._contextual_positive_strata_importance(
+                    wl_pair,
+                    order_pos_mask,
+                    order_neg_mask,
+                )
+                logits = logits + torch.log(importance)
+            elif infonce_stratified is not None:
+                importance, order_infonce_metrics = self._contextual_infonce_stratified_importance(
+                    wl_pair,
+                    order_neg_mask,
+                    kind=infonce_stratified,
+                )
+                logits = logits + torch.log(importance)
+            elif infonce_reliable_importance or infonce_bandpass_importance or infonce_importance:
+                importance, order_infonce_metrics = self._contextual_infonce_importance(
+                    wl_pair,
+                    order_neg_mask,
+                    bandpass=infonce_bandpass_importance,
+                    reliable=infonce_reliable_importance,
+                )
+                logits = logits + torch.log(importance)
+            elif infonce_curriculum_band or infonce_quantile_consistent or infonce_lcb_consistent or infonce_lcb_band or infonce_adaptive_band or infonce_positive_band or infonce_bandpass or infonce_topk:
+                if infonce_curriculum_band:
+                    sampled_negatives, order_infonce_metrics = self._contextual_curriculum_band_mask(
+                        wl_pair,
+                        order_pos_mask,
+                        order_neg_mask,
+                    )
+                elif infonce_quantile_consistent:
+                    sampled_negatives, order_infonce_metrics = self._contextual_quantile_band_mask(
+                        wl_pair,
+                        order_pos_mask,
+                        order_neg_mask,
+                    )
+                    logits = base_logits + self.hard_logit_boost * hard_strength * sampled_negatives.float()
+                    semantic_margin_importance = sampled_negatives.float().detach()
+                elif infonce_lcb_consistent or infonce_lcb_band:
+                    sampled_negatives, order_infonce_metrics = self._contextual_lcb_band_mask(
+                        wl_pair,
+                        order_pos_mask,
+                        order_neg_mask,
+                    )
+                    if infonce_lcb_consistent:
+                        logits = base_logits + self.hard_logit_boost * hard_strength * sampled_negatives.float()
+                        semantic_margin_importance = sampled_negatives.float().detach()
+                elif infonce_adaptive_band:
+                    sampled_negatives, order_infonce_metrics = self._contextual_adaptive_band_mask(
+                        wl_pair,
+                        order_pos_mask,
+                        order_neg_mask,
+                    )
+                elif infonce_positive_band:
+                    sampled_negatives, order_infonce_metrics = self._contextual_positive_band_mask(
+                        wl_pair,
+                        order_pos_mask,
+                        order_neg_mask,
+                    )
+                else:
+                    sampled_negatives, order_infonce_metrics = self._contextual_infonce_negative_mask(
+                        wl_pair,
+                        order_neg_mask,
+                        bandpass=infonce_bandpass,
+                    )
+                logits = logits.masked_fill(~(order_pos_mask | sampled_negatives), -1.0e9)
+            log_denom = torch.logsumexp(logits, dim=1)
+            memory_kind = self._contextual_memory_kind()
+            if memory_kind is not None:
+                memory_affinity = self.kernels[order_idx, ids].clamp(0.0, 1.0)
+                memory_pair_valid = None
+                if self.kernel_pair_masks is not None:
+                    memory_pair_valid = self.kernel_pair_masks[order_idx, ids]
+                memory_lse, memory_metrics = self._contextual_memory_logsumexp(
+                    z,
+                    y,
+                    ids,
+                    memory_affinity,
+                    order_neg_mask.sum(dim=1),
+                    pair_valid=memory_pair_valid,
+                )
+                log_denom = torch.logaddexp(log_denom, memory_lse)
+                for name, value in memory_metrics.items():
+                    order_infonce_metrics[name] = order_infonce_metrics.get(name, 0.0) + float(value)
+            if order_infonce_metrics:
+                for name, value in order_infonce_metrics.items():
+                    infonce_metric_sums[name] = infonce_metric_sums.get(name, 0.0) + float(value)
+                infonce_metric_orders += 1
+            log_prob = logits - log_denom.view(-1, 1)
             pos_scores = torch.exp(wl_pair / self.wl_tau) * order_pos_mask.float()
             pos_norm = pos_scores.sum(dim=1, keepdim=True)
             usable = (pos_norm.squeeze(1) > 1.0e-12) & (scaler > 1.0e-12)
@@ -2453,6 +5147,8 @@ class WLContrastiveLoss(nn.Module):
                 contrastive_den = contrastive_den + scaler[usable].sum()
 
             hard_pair_weight = hard_strength * scaler.view(-1, 1)
+            if semantic_margin_importance is not None:
+                hard_pair_weight = hard_pair_weight * semantic_margin_importance
             hard_noise_weights = torch.maximum(hard_noise_weights, hard_pair_weight.detach())
             hard_pair_mask = order_neg_mask & (hard_pair_weight > 1.0e-12)
             if hard_pair_mask.any():
@@ -2475,7 +5171,183 @@ class WLContrastiveLoss(nn.Module):
             zero,
         )
 
-        total = contrastive + self.hard_margin_weight * hard_margin + augmented
+        triplet = zero
+        triplet_metrics: dict[str, float] = {}
+        if "contextual_semantic_triplet" in self.negative_schemes and self.semantic_negative_mix > 0.0:
+            order_weights = anchor_scalers.t().unsqueeze(2).clamp_min(0.0)
+            semantic_affinity = (batch_kernels * order_weights).sum(dim=0)
+            semantic_affinity = semantic_affinity / order_weights.sum(dim=0).clamp_min(1.0e-12)
+            triplet, triplet_metrics = self._contextual_semantic_triplet_loss(
+                z,
+                semantic_affinity.detach(),
+                pos_mask,
+                neg_mask,
+                zero,
+            )
+        encoder_triplet = zero
+        encoder_triplet_metrics: dict[str, float] = {}
+        if (
+            "contextual_semantic_encoder_triplet" in self.negative_schemes
+            and self.semantic_negative_mix > 0.0
+            and semantic_features is not None
+        ):
+            order_weights = anchor_scalers.t().unsqueeze(2).clamp_min(0.0)
+            semantic_affinity = (batch_kernels * order_weights).sum(dim=0)
+            semantic_affinity = semantic_affinity / order_weights.sum(dim=0).clamp_min(1.0e-12)
+            encoder_triplet, raw_encoder_metrics = self._contextual_semantic_triplet_loss(
+                F.normalize(semantic_features, dim=-1),
+                semantic_affinity.detach(),
+                pos_mask,
+                neg_mask,
+                zero,
+            )
+            encoder_triplet_metrics = {
+                name.replace("contextual_semantic_triplet", "contextual_semantic_encoder_triplet"): value
+                for name, value in raw_encoder_metrics.items()
+            }
+        semantic_mixup = zero
+        semantic_mixup_metrics: dict[str, float] = {}
+        semantic_mixup_weight = self.semantic_negative_mix
+        curriculum_semantic_mixup = "contextual_semantic_curriculum_mixup_nce" in self.negative_schemes
+        stopgrad_semantic_mixup = "contextual_semantic_stopgrad_mixup_nce" in self.negative_schemes
+        if curriculum_semantic_mixup:
+            semantic_mixup_weight *= min(1.0, max(0.0, float(self.semantic_training_progress)))
+        if (
+            {
+                "contextual_semantic_mixup_nce",
+                "contextual_semantic_curriculum_mixup_nce",
+                "contextual_semantic_stopgrad_mixup_nce",
+            }
+            & self.negative_schemes
+            and semantic_mixup_weight > 0.0
+        ):
+            order_weights = anchor_scalers.t().unsqueeze(2).clamp_min(0.0)
+            semantic_affinity = (batch_kernels * order_weights).sum(dim=0)
+            semantic_affinity = semantic_affinity / order_weights.sum(dim=0).clamp_min(1.0e-12)
+            semantic_mixup, semantic_mixup_metrics = self._contextual_semantic_mixup_nce_loss(
+                z,
+                semantic_affinity.detach(),
+                pos_mask,
+                neg_mask,
+                zero,
+                stop_gradient=stopgrad_semantic_mixup,
+            )
+            if curriculum_semantic_mixup:
+                semantic_mixup_metrics["contextual_semantic_curriculum_mixup_nce_scale"] = float(
+                    semantic_mixup_weight
+                )
+        semantic_bridge_mixup = zero
+        semantic_bridge_mixup_metrics: dict[str, float] = {}
+        stopgrad_bridge_mixup = (
+            "contextual_semantic_bridge_stopgrad_mixup_nce" in self.negative_schemes
+        )
+        if (
+            {
+                "contextual_semantic_bridge_mixup_nce",
+                "contextual_semantic_bridge_stopgrad_mixup_nce",
+            }
+            & self.negative_schemes
+            and self.semantic_negative_mix > 0.0
+        ):
+            order_weights = anchor_scalers.t().unsqueeze(2).clamp_min(0.0)
+            semantic_affinity = (batch_kernels * order_weights).sum(dim=0)
+            semantic_affinity = semantic_affinity / order_weights.sum(dim=0).clamp_min(1.0e-12)
+            semantic_bridge_mixup, semantic_bridge_mixup_metrics = (
+                self._contextual_semantic_bridge_mixup_nce_loss(
+                    z,
+                    semantic_affinity.detach(),
+                    pos_mask,
+                    neg_mask,
+                    zero,
+                    stop_gradient=stopgrad_bridge_mixup,
+                )
+            )
+        semantic_adaptive_margin = zero
+        semantic_adaptive_margin_metrics: dict[str, float] = {}
+        if "contextual_semantic_adaptive_margin" in self.negative_schemes and self.semantic_negative_mix > 0.0:
+            order_weights = anchor_scalers.t().unsqueeze(2).clamp_min(0.0)
+            semantic_affinity = (batch_kernels * order_weights).sum(dim=0)
+            semantic_affinity = semantic_affinity / order_weights.sum(dim=0).clamp_min(1.0e-12)
+            semantic_adaptive_margin, semantic_adaptive_margin_metrics = (
+                self._contextual_semantic_adaptive_margin_loss(
+                    z,
+                    semantic_affinity.detach(),
+                    neg_mask,
+                    zero,
+                )
+            )
+
+        semantic_logit_ranking = zero
+        semantic_logit_ranking_metrics: dict[str, float] = {}
+        semantic_logit_ranking_weight = self.semantic_negative_mix
+        curriculum_logit_ranking = (
+            "contextual_semantic_curriculum_logit_ranking" in self.negative_schemes
+        )
+        if curriculum_logit_ranking:
+            semantic_logit_ranking_weight *= min(
+                1.0,
+                max(0.0, float(self.semantic_training_progress)),
+            )
+        if (
+            {
+                "contextual_semantic_logit_ranking",
+                "contextual_semantic_curriculum_logit_ranking",
+            }
+            & self.negative_schemes
+            and semantic_logit_ranking_weight > 0.0
+            and class_logits is not None
+        ):
+            order_weights = anchor_scalers.t().unsqueeze(2).clamp_min(0.0)
+            semantic_affinity = (batch_kernels * order_weights).sum(dim=0)
+            semantic_affinity = semantic_affinity / order_weights.sum(dim=0).clamp_min(1.0e-12)
+            semantic_logit_ranking, semantic_logit_ranking_metrics = (
+                self._contextual_semantic_logit_ranking_loss(
+                    class_logits,
+                    y,
+                    semantic_affinity.detach(),
+                    pos_mask,
+                    neg_mask,
+                    zero,
+                )
+            )
+            if curriculum_logit_ranking:
+                semantic_logit_ranking_metrics[
+                    "contextual_semantic_curriculum_logit_ranking_scale"
+                ] = float(semantic_logit_ranking_weight)
+
+        semantic_class_margin = zero
+        semantic_class_margin_metrics: dict[str, float] = {}
+        if (
+            "contextual_semantic_class_margin" in self.negative_schemes
+            and self.semantic_negative_mix > 0.0
+            and class_logits is not None
+        ):
+            order_weights = anchor_scalers.t().unsqueeze(2).clamp_min(0.0)
+            semantic_affinity = (batch_kernels * order_weights).sum(dim=0)
+            semantic_affinity = semantic_affinity / order_weights.sum(dim=0).clamp_min(1.0e-12)
+            semantic_class_margin, semantic_class_margin_metrics = (
+                self._contextual_semantic_class_margin_loss(
+                    class_logits,
+                    y,
+                    semantic_affinity.detach(),
+                    pos_mask,
+                    neg_mask,
+                    zero,
+                )
+            )
+
+        total = (
+            contrastive
+            + self.hard_margin_weight * hard_margin
+            + augmented
+            + self.semantic_negative_mix * triplet
+            + self.semantic_negative_mix * encoder_triplet
+            + semantic_mixup_weight * semantic_mixup
+            + self.semantic_negative_mix * semantic_bridge_mixup
+            + self.semantic_negative_mix * semantic_adaptive_margin
+            + semantic_logit_ranking_weight * semantic_logit_ranking
+            + self.semantic_negative_mix * semantic_class_margin
+        )
         metrics = {
             "contrastive": float(contrastive.detach().cpu()),
             "hard_margin": float(hard_margin.detach().cpu()),
@@ -2483,7 +5355,19 @@ class WLContrastiveLoss(nn.Module):
             "affinity_supervision": 0.0,
             "affinity_mean": 0.0,
         }
+        if infonce_metric_orders > 0:
+            for name, value in infonce_metric_sums.items():
+                metrics[name] = value / float(infonce_metric_orders)
         metrics.update(aug_metrics)
+        metrics.update(triplet_metrics)
+        metrics.update(encoder_triplet_metrics)
+        metrics.update(semantic_mixup_metrics)
+        metrics.update(semantic_bridge_mixup_metrics)
+        metrics.update(semantic_adaptive_margin_metrics)
+        metrics.update(semantic_logit_ranking_metrics)
+        metrics.update(semantic_class_margin_metrics)
+        metrics.update(self.order_scalar_metrics())
+        self._update_contextual_memory(z, y, ids)
         return total, metrics
 
 
@@ -2644,6 +5528,7 @@ def compute_wl_bundle(
     soft_wl_init_mode: str,
     soft_wl_save_hard_reference: bool,
     out_prefix: Path,
+    wl2_pair_mode: str = "ordered",
 ) -> dict:
     graphs = [build_labeled_graph(dataset[int(i)], node_label_mask=node_label_mask) for i in selected]
     stats, stat_names, stat_summaries = structural_stats(graphs)
@@ -2679,7 +5564,7 @@ def compute_wl_bundle(
         if order == 1:
             features = wl1_features(graphs, h1)
         elif order == 2:
-            features = wl2_features(graphs, h2)
+            features = wl2_features(graphs, h2, pair_mode=wl2_pair_mode)
         elif order == 3:
             if use_partial_3wl:
                 eligible_local = np.where(graph_sizes < int(partial_3wl_node_threshold))[0].astype(int)
@@ -2831,6 +5716,7 @@ def compute_wl_bundle(
         "orders": orders,
         "kernel_names": kernel_names,
         "wl_match_mode": wl_match_mode,
+        "wl2_pair_mode": wl2_pair_mode,
         "soft_wl": {
             "enabled": wl_match_mode == "soft",
             "dim": soft_wl_dim,
@@ -2933,6 +5819,17 @@ class TrainRecord:
     node_label_mask_scope: str = ""
     wl_node_label_mask: str = ""
     gin_node_label_mask: str = ""
+    augmentation_diagnostics: str = ""
+    learned_1wl_scalar_mean: float = math.nan
+    learned_2wl_scalar_mean: float = math.nan
+    learned_order_weights_mean: str = ""
+    learned_order_weights_per_fold: str = ""
+    epochs_trained_mean: float = 0.0
+    epochs_trained_per_fold: str = ""
+    learning_curve_plot: str = ""
+    confusion_matrix: str = ""
+    confusion_matrix_normalized: str = ""
+    oof_predictions: str = ""
 
 
 @torch.no_grad()
@@ -2967,6 +5864,144 @@ def evaluate(model: nn.Module, loader: DataLoader, device: torch.device) -> tupl
     return correct / total, total_loss / total, per_class
 
 
+@torch.no_grad()
+def collect_predictions(model: nn.Module, loader: DataLoader, device: torch.device) -> list[dict[str, int]]:
+    """Collect graph-level predictions without changing evaluation state."""
+
+    model.eval()
+    rows: list[dict[str, int]] = []
+    for batch in loader:
+        batch = batch.to(device)
+        logits, _, _ = model(batch)
+        truth = batch.y.view(-1).long()
+        predicted = logits.argmax(dim=-1)
+        graph_ids = getattr(batch, "graph_id", None)
+        if graph_ids is None:
+            graph_ids = torch.arange(int(truth.numel()), device=truth.device)
+        for graph_id, true_label, predicted_label in zip(
+            graph_ids.view(-1).detach().cpu().tolist(),
+            truth.detach().cpu().tolist(),
+            predicted.detach().cpu().tolist(),
+        ):
+            rows.append(
+                {
+                    "graph_id": int(graph_id),
+                    "true_label": int(true_label),
+                    "predicted_label": int(predicted_label),
+                }
+            )
+    return rows
+
+
+def write_learning_curve_csv(path: Path, rows: list[dict[str, float]]) -> None:
+    if not rows:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fieldnames: list[str] = []
+    for row in rows:
+        for key in row:
+            if key not in fieldnames:
+                fieldnames.append(key)
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _curve_mean_std(
+    curves: list[list[dict[str, float]]],
+    key: str,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    max_epoch = max((len(curve) for curve in curves), default=0)
+    epochs: list[int] = []
+    means: list[float] = []
+    stds: list[float] = []
+    for epoch_idx in range(max_epoch):
+        values = [
+            float(curve[epoch_idx][key])
+            for curve in curves
+            if epoch_idx < len(curve) and key in curve[epoch_idx]
+        ]
+        if not values:
+            continue
+        epochs.append(epoch_idx + 1)
+        means.append(float(np.mean(values)))
+        stds.append(float(np.std(values)))
+    return np.asarray(epochs), np.asarray(means), np.asarray(stds)
+
+
+def plot_learning_curves(
+    curves: list[list[dict[str, float]]],
+    path: Path,
+    *,
+    title: str,
+) -> None:
+    if not curves:
+        return
+    panels = [
+        ("Training objective", [("train_total_loss", "total"), ("train_ce_loss", "CE")]),
+        ("Validation", [("val_loss", "loss"), ("val_acc", "accuracy")]),
+        (
+            "Selected disagreement",
+            [
+                ("disagreement_augmentation_discrepancy", "|phi(dM)-dz|"),
+                ("disagreement_augmentation_loss", "calibration loss"),
+            ],
+        ),
+        (
+            "Selected distances",
+            [
+                ("disagreement_augmentation_metric_distance", "dM"),
+                ("disagreement_augmentation_embedding_distance", "dz"),
+            ],
+        ),
+        (
+            "Selected signs",
+            [
+                ("disagreement_augmentation_hard_negative_fraction", "hard negative"),
+                ("disagreement_augmentation_hard_positive_fraction", "hard positive"),
+            ],
+        ),
+        (
+            "Selected operations",
+            [
+                ("disagreement_augmentation_selected_edge_drop_fraction", "edge drop"),
+                ("disagreement_augmentation_selected_edge_add_fraction", "edge add"),
+                ("disagreement_augmentation_selected_node_mask_fraction", "node mask"),
+                ("disagreement_augmentation_selected_feature_noise_fraction", "feature noise"),
+            ],
+        ),
+    ]
+    fig, axes = plt.subplots(2, 3, figsize=(16, 8.5))
+    for ax, (panel_title, series) in zip(axes.flat, panels):
+        plotted = False
+        for key, label in series:
+            epochs, mean, std = _curve_mean_std(curves, key)
+            if epochs.size == 0:
+                continue
+            plotted = True
+            line = ax.plot(epochs, mean, linewidth=2.0, label=label)[0]
+            ax.fill_between(
+                epochs,
+                mean - std,
+                mean + std,
+                color=line.get_color(),
+                alpha=0.15,
+            )
+        ax.set_title(panel_title)
+        ax.set_xlabel("epoch")
+        ax.grid(alpha=0.25)
+        if plotted:
+            ax.legend(fontsize=8)
+        else:
+            ax.text(0.5, 0.5, "not active", ha="center", va="center", transform=ax.transAxes)
+    fig.suptitle(title, fontsize=13, fontweight="bold")
+    fig.tight_layout(rect=(0, 0, 1, 0.96))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+
+
 def train_variant(
     *,
     dataset_name: str,
@@ -2982,11 +6017,42 @@ def train_variant(
     out_dir: Path,
     device: torch.device,
 ) -> TrainRecord:
+    variant = "learned_wlcl" if use_contrastive and args.affinity_mode == "learned" else "wlcl" if use_contrastive else "baseline"
     split_tests: list[float] = []
     split_vals: list[float] = []
     split_class_tests: dict[int, list[float]] = {int(label): [] for label in np.unique(labels)}
     learned_affinity_matrices: list[np.ndarray] = []
+    learned_order_weights: list[list[float]] = []
+    split_augmentation_metrics: list[dict[str, float]] = []
+    augmentation_count_totals: dict[str, float] = {}
+    split_learning_curves: list[list[dict[str, float]]] = []
+    epochs_trained_per_fold: list[int] = []
+    learning_curve_paths: list[str] = []
+    oof_prediction_rows: list[dict[str, int]] = []
+    experiment_tag = safe_name(str(getattr(args, "experiment_tag", "default")))
+    curve_dir = out_dir / "learning_curves"
     start = time.time()
+
+    node_add_schemes = {
+        "node_addition_hard_negative",
+        "cross_class_node_addition_hard_negative",
+    }
+    active_node_add_schemes = node_add_schemes.intersection(
+        getattr(args, "negative_schemes", [])
+    )
+    validation_alignment_enabled = bool(
+        use_contrastive
+        and active_node_add_schemes
+        and getattr(args, "node_add_validation_gradient_alignment", False)
+    )
+    if validation_alignment_enabled and (
+        int(getattr(args, "cv_folds", 0)) <= 2
+        or str(getattr(args, "cv_protocol", "nested")) != "nested"
+    ):
+        raise ValueError(
+            "node-add validation-gradient alignment requires nested CV with at least 3 folds "
+            "so validation and test graphs remain disjoint"
+        )
 
     if use_contrastive:
         kernels_tensor = torch.tensor(np.stack(wl_bundle["kernels"], axis=0), dtype=torch.float, device=device)
@@ -3034,6 +6100,33 @@ def train_variant(
         train_loader = DataLoader([data_list[i] for i in train_idx], batch_size=args.batch_size, shuffle=True)
         val_loader = DataLoader([data_list[i] for i in val_idx], batch_size=args.batch_size, shuffle=False)
         test_loader = DataLoader([data_list[i] for i in test_idx], batch_size=args.batch_size, shuffle=False)
+        node_add_sampling_table = None
+        class_pair_wl_separability = None
+        self_node_add_active = (
+            "node_addition_hard_negative" in active_node_add_schemes
+            and float(getattr(args, "node_add_hard_negative_weight", 0.0)) > 0.0
+        )
+        cross_class_node_add_active = (
+            "cross_class_node_addition_hard_negative" in active_node_add_schemes
+            and float(getattr(args, "cross_class_node_add_hard_negative_weight", 0.0))
+            > 0.0
+        )
+        if (
+            use_contrastive
+            and (self_node_add_active or cross_class_node_add_active)
+        ):
+            # Fold-local construction prevents validation/test graph labels or
+            # their node-label frequencies from entering the sampler.
+            node_add_sampling_table = build_node_label_sampling_table(
+                [data_list[i] for i in train_idx],
+                class_bias=float(getattr(args, "node_add_class_label_bias", 0.8)),
+            )
+            if cross_class_node_add_active:
+                class_pair_wl_separability = build_class_pair_wl_separability(
+                    kernels_tensor[:2],
+                    torch.as_tensor(labels, dtype=torch.long, device=device),
+                    train_idx,
+                )
 
         social_datasets = {"COLLAB", "IMDB-BINARY", "IMDB-MULTI", "REDDIT-BINARY", "REDDIT-MULTI-5K"}
         pooling = args.pooling
@@ -3071,6 +6164,7 @@ def train_variant(
                 hard_logit_boost=args.hard_logit_boost,
                 hard_margin=args.hard_margin,
                 hard_margin_weight=args.hard_margin_weight,
+                learn_order_scalars=getattr(args, "learn_order_scalars", False),
                 negative_schemes=getattr(args, "negative_schemes", []),
                 negative_noise_std=getattr(args, "negative_noise_std", 0.05),
                 negative_noise_samples=getattr(args, "negative_noise_samples", 1),
@@ -3097,6 +6191,16 @@ def train_variant(
                 reliable_prototype_temperature=getattr(args, "reliable_prototype_temperature", 0.2),
                 anchor_gate_temperature=getattr(args, "anchor_gate_temperature", 0.1),
                 negative_anchor_budget=getattr(args, "negative_anchor_budget", 0.05),
+                semantic_negative_k=getattr(args, "semantic_negative_k", 4),
+                semantic_negative_bandwidth=getattr(args, "semantic_negative_bandwidth", 0.5),
+                semantic_negative_max_overshoot=getattr(args, "semantic_negative_max_overshoot", 0.0),
+                semantic_negative_mix=getattr(args, "semantic_negative_mix", 0.5),
+                semantic_negative_temperature=getattr(args, "semantic_negative_temperature", 0.2),
+                semantic_logit_margin=getattr(args, "semantic_logit_margin", 0.2),
+                semantic_negative_std_scale=getattr(args, "semantic_negative_std_scale", 1.0),
+                semantic_negative_min_gap=getattr(args, "semantic_negative_min_gap", 0.0),
+                semantic_bridge_alpha=getattr(args, "semantic_bridge_alpha", 0.75),
+                semantic_positive_quantile=getattr(args, "semantic_positive_quantile", 0.25),
             ).to(device)
             optimizer_params = list(model.parameters()) + list(contrastive_loss.parameters())
         else:
@@ -3110,12 +6214,27 @@ def train_variant(
             gamma=args.lr_decay_gamma,
         )
         base_projected_negative_weight = getattr(args, "projected_negative_weight", 0.2)
+        base_hard_negative_noise_weight = getattr(args, "hard_negative_noise_weight", 0.2)
 
         best_val = -1.0
         best_test = 0.0
+        best_test_per_class: dict[int, float] = {}
+        best_test_predictions: list[dict[str, int]] = []
+        best_order_weights: list[float] | None = None
+        epochs_without_improvement = 0
+        fold_curve: list[dict[str, float]] = []
+        curve_path = curve_dir / (
+            f"{safe_name(dataset_name)}_{model_type}_{variant}_{experiment_tag}_fold{split + 1}.csv"
+        )
         for epoch in range(1, args.epochs + 1):
             model.train()
+            epoch_wl_metric_sums: dict[str, float] = {}
+            epoch_wl_metric_count = 0
+            epoch_train_examples = 0
+            epoch_train_ce_sum = 0.0
+            epoch_train_total_sum = 0.0
             if use_contrastive and contrastive_loss is not None:
+                contrastive_loss.semantic_training_progress = float(epoch) / float(max(1, args.epochs))
                 warmup_epochs = max(0, int(getattr(args, "negative_weight_warmup_epochs", 0)))
                 start_scale = max(0.0, float(getattr(args, "negative_weight_start_scale", 1.0)))
                 if warmup_epochs > 0:
@@ -3124,37 +6243,320 @@ def train_variant(
                 else:
                     scale = 1.0
                 contrastive_loss.projected_negative_weight = base_projected_negative_weight * scale
+                contrastive_loss.hard_negative_noise_weight = base_hard_negative_noise_weight * scale
+            validation_gradient_reference = None
+            if validation_alignment_enabled:
+                # Refresh one stable, full-validation CE gradient per epoch.
+                # It is detached and used only as a direction for candidate
+                # filtering; test graphs are never consulted.
+                validation_gradient_reference = compute_validation_gradient_reference(
+                    model,
+                    val_loader,
+                    device=device,
+                    scope=str(getattr(args, "node_add_validation_gradient_scope", "encoder")),
+                )
             for batch in train_loader:
                 batch = batch.to(device)
                 optimizer.zero_grad()
-                logits, z, _ = model(batch)
+                logits, z, graph_features = model(batch)
                 y = batch.y.view(-1).long()
-                loss = F.cross_entropy(logits, y)
+                ce_loss = F.cross_entropy(logits, y)
+                loss = ce_loss
                 if use_contrastive and contrastive_loss is not None:
-                    wl_loss, _ = contrastive_loss(z, y, batch.matrix_id)
+                    wl_loss, wl_metrics = contrastive_loss(
+                        z,
+                        y,
+                        batch.matrix_id,
+                        class_logits=logits,
+                        semantic_features=graph_features,
+                    )
+                    for metric_name, metric_value in wl_metrics.items():
+                        if metric_name == "contrastive" or metric_value != 0.0:
+                            epoch_wl_metric_sums[metric_name] = epoch_wl_metric_sums.get(metric_name, 0.0) + float(metric_value)
+                    epoch_wl_metric_count += 1
                     loss = loss + args.contrastive_weight * wl_loss
+                    if (
+                        "disagreement_augmentation" in getattr(args, "negative_schemes", [])
+                        and float(getattr(args, "disagreement_weight", 0.0)) > 0.0
+                    ):
+                        disagreement_loss, disagreement_metrics = disagreement_augmentation_loss(
+                            model,
+                            batch,
+                            z,
+                            num_candidates=int(getattr(args, "disagreement_candidates", 8)),
+                            min_strength=float(getattr(args, "disagreement_min_strength", 0.05)),
+                            max_strength=float(getattr(args, "disagreement_max_strength", 0.35)),
+                            metric_temperature=float(getattr(args, "disagreement_metric_tau", 0.5)),
+                        )
+                        loss = loss + float(getattr(args, "disagreement_weight", 0.1)) * disagreement_loss
+                        for metric_name, metric_value in disagreement_metrics.items():
+                            epoch_wl_metric_sums[metric_name] = (
+                                epoch_wl_metric_sums.get(metric_name, 0.0) + float(metric_value)
+                            )
+                            if metric_name.endswith(("_count", "_sum")):
+                                augmentation_count_totals[metric_name] = (
+                                    augmentation_count_totals.get(metric_name, 0.0) + float(metric_value)
+                                )
+                    if (
+                        "node_addition_hard_negative" in getattr(args, "negative_schemes", [])
+                        and node_add_sampling_table is not None
+                        and float(getattr(args, "node_add_hard_negative_weight", 0.0)) > 0.0
+                    ):
+                        effective_class_scalers = contrastive_loss.effective_class_scalers().detach()
+                        # Eligibility remains based on the precomputed class
+                        # informativeness; 1-WL/2-WL candidate aggregation uses
+                        # this dataset model's two learned order scalars.
+                        class_informativeness = class_scalers_tensor.max(dim=1).values
+                        node_add_loss, node_add_metrics = node_addition_hard_negative_loss(
+                            model,
+                            batch,
+                            z,
+                            sampling_table=node_add_sampling_table,
+                            class_informativeness=class_informativeness,
+                            class_wl_scalers=effective_class_scalers,
+                            informative_threshold=float(
+                                getattr(args, "node_add_informative_threshold", 0.05)
+                            ),
+                            edge_ratio=float(getattr(args, "node_add_edge_ratio", 0.1)),
+                            num_candidates=int(getattr(args, "node_add_candidates", 4)),
+                            wl_iterations=int(getattr(args, "node_add_wl_iterations", 3)),
+                            wl2_iterations=int(getattr(args, "node_add_wl2_iterations", 1)),
+                            wl2_pair_mode=getattr(args, "wl2_pair_mode", "ordered"),
+                            max_wl_candidates_per_anchor=int(
+                                getattr(args, "node_add_max_wl_candidates_per_anchor", 0)
+                            ),
+                            max_wl_anchors_per_batch=int(
+                                getattr(args, "node_add_max_wl_anchors_per_batch", 0)
+                            ),
+                            minimum_embedding_similarity=float(
+                                getattr(args, "node_add_min_embedding_similarity", 0.5)
+                            ),
+                            minimum_wl_dissimilarity=float(
+                                getattr(args, "node_add_min_wl_dissimilarity", 0.2)
+                            ),
+                            negative_margin=float(getattr(args, "node_add_negative_margin", 0.2)),
+                            temperature=float(getattr(args, "node_add_temperature", 0.1)),
+                            validation_gradient_reference=validation_gradient_reference,
+                            validation_gradient_threshold=float(
+                                getattr(args, "node_add_validation_gradient_threshold", 0.0)
+                            ),
+                        )
+                        loss = loss + float(
+                            getattr(args, "node_add_hard_negative_weight", 0.05)
+                        ) * node_add_loss
+                        for metric_name, metric_value in node_add_metrics.items():
+                            epoch_wl_metric_sums[metric_name] = (
+                                epoch_wl_metric_sums.get(metric_name, 0.0) + float(metric_value)
+                            )
+                            if metric_name.endswith(("_count", "_sum")):
+                                augmentation_count_totals[metric_name] = (
+                                    augmentation_count_totals.get(metric_name, 0.0)
+                                    + float(metric_value)
+                                )
+                    if (
+                        "cross_class_node_addition_hard_negative"
+                        in getattr(args, "negative_schemes", [])
+                        and node_add_sampling_table is not None
+                        and class_pair_wl_separability is not None
+                        and float(
+                            getattr(args, "cross_class_node_add_hard_negative_weight", 0.0)
+                        )
+                        > 0.0
+                    ):
+                        cross_class_loss, cross_class_metrics = (
+                            cross_class_node_addition_hard_negative_loss(
+                                model,
+                                batch,
+                                z,
+                                sampling_table=node_add_sampling_table,
+                                class_pair_wl_separability=class_pair_wl_separability,
+                                informative_threshold=float(
+                                    getattr(args, "node_add_informative_threshold", 0.05)
+                                ),
+                                edge_ratio=float(getattr(args, "node_add_edge_ratio", 0.1)),
+                                num_candidates=int(getattr(args, "node_add_candidates", 4)),
+                                wl_iterations=int(
+                                    getattr(args, "node_add_wl_iterations", 3)
+                                ),
+                                wl2_iterations=int(
+                                    getattr(args, "node_add_wl2_iterations", 1)
+                                ),
+                                wl2_pair_mode=getattr(args, "wl2_pair_mode", "ordered"),
+                                max_wl_candidates_per_anchor=int(
+                                    getattr(
+                                        args,
+                                        "node_add_max_wl_candidates_per_anchor",
+                                        0,
+                                    )
+                                ),
+                                max_wl_anchors_per_batch=int(
+                                    getattr(args, "node_add_max_wl_anchors_per_batch", 0)
+                                ),
+                                minimum_embedding_similarity=float(
+                                    getattr(args, "node_add_min_embedding_similarity", 0.5)
+                                ),
+                                minimum_target_wl_similarity=float(
+                                    getattr(
+                                        args,
+                                        "cross_class_node_add_min_target_wl_similarity",
+                                        0.4,
+                                    )
+                                ),
+                                minimum_anchor_wl_dissimilarity=float(
+                                    getattr(args, "node_add_min_wl_dissimilarity", 0.2)
+                                ),
+                                minimum_target_wl_advantage=float(
+                                    getattr(
+                                        args,
+                                        "cross_class_node_add_min_wl_advantage",
+                                        0.0,
+                                    )
+                                ),
+                                negative_margin=float(
+                                    getattr(args, "node_add_negative_margin", 0.2)
+                                ),
+                                temperature=float(
+                                    getattr(args, "node_add_temperature", 0.1)
+                                ),
+                                validation_gradient_reference=validation_gradient_reference,
+                                validation_gradient_threshold=float(
+                                    getattr(
+                                        args,
+                                        "node_add_validation_gradient_threshold",
+                                        0.0,
+                                    )
+                                ),
+                            )
+                        )
+                        loss = loss + float(
+                            getattr(args, "cross_class_node_add_hard_negative_weight", 0.05)
+                        ) * cross_class_loss
+                        for metric_name, metric_value in cross_class_metrics.items():
+                            epoch_wl_metric_sums[metric_name] = (
+                                epoch_wl_metric_sums.get(metric_name, 0.0)
+                                + float(metric_value)
+                            )
+                            if metric_name.endswith(("_count", "_sum")):
+                                augmentation_count_totals[metric_name] = (
+                                    augmentation_count_totals.get(metric_name, 0.0)
+                                    + float(metric_value)
+                                )
+                batch_examples = int(y.numel())
+                epoch_train_examples += batch_examples
+                epoch_train_ce_sum += float(ce_loss.detach().cpu()) * batch_examples
+                epoch_train_total_sum += float(loss.detach().cpu()) * batch_examples
                 loss.backward()
                 optimizer.step()
 
-            val_acc, _, _ = evaluate(model, val_loader, device)
-            test_acc, _, test_per_class = evaluate(model, test_loader, device)
-            if val_acc >= best_val:
+            val_acc, val_loss, _ = evaluate(model, val_loader, device)
+            early_stopping_delta = max(0.0, float(getattr(args, "early_stopping_min_delta", 0.0)))
+            strict_improvement = val_acc > best_val + early_stopping_delta
+            selection_improvement = val_acc >= best_val
+            if selection_improvement:
+                test_acc, _, test_per_class = evaluate(model, test_loader, device)
                 best_val = val_acc
                 best_test = test_acc
                 best_test_per_class = test_per_class
+                best_test_predictions = collect_predictions(model, test_loader, device)
+                if contrastive_loss is not None and contrastive_loss.order_scalar_logits is not None:
+                    best_order_weights = (
+                        contrastive_loss.order_scalar_weights().detach().cpu().tolist()
+                    )
                 if args.save_models:
                     model_path = out_dir / f"{safe_name(dataset_name)}_{model_type}_{'wlcl' if use_contrastive else 'baseline'}_split{split}.pt"
                     torch.save(model.state_dict(), model_path)
+            if strict_improvement:
+                epochs_without_improvement = 0
+            else:
+                epochs_without_improvement += 1
+
+            curve_row: dict[str, float] = {
+                "epoch": float(epoch),
+                "train_ce_loss": epoch_train_ce_sum / float(max(1, epoch_train_examples)),
+                "train_total_loss": epoch_train_total_sum / float(max(1, epoch_train_examples)),
+                "val_acc": float(val_acc),
+                "val_loss": float(val_loss),
+                "best_val_acc": float(best_val),
+                "learning_rate": float(optimizer.param_groups[0]["lr"]),
+                "epochs_without_improvement": float(epochs_without_improvement),
+            }
+            if epoch_wl_metric_count > 0:
+                for name, value in epoch_wl_metric_sums.items():
+                    curve_row[name] = (
+                        float(value)
+                        if name.endswith(("_count", "_sum"))
+                        else float(value) / float(epoch_wl_metric_count)
+                    )
+            fold_curve.append(curve_row)
+            if getattr(args, "save_learning_curves", False):
+                write_learning_curve_csv(curve_path, fold_curve)
             scheduler.step()
+
+            patience = max(0, int(getattr(args, "early_stopping_patience", 0)))
+            minimum_epochs = max(0, int(getattr(args, "early_stopping_min_epochs", 0)))
+            if patience > 0 and epoch >= minimum_epochs and epochs_without_improvement >= patience:
+                print(
+                    f"{dataset_name}/{model_type}/{variant} fold {split + 1}: "
+                    f"early stop at epoch {epoch}; best_val={best_val:.4f}",
+                    flush=True,
+                )
+                break
+
+        split_learning_curves.append(fold_curve)
+        epochs_trained_per_fold.append(len(fold_curve))
+        if getattr(args, "save_learning_curves", False):
+            learning_curve_paths.append(str(curve_path))
+
+        if use_contrastive and contrastive_loss is not None and epoch_wl_metric_count > 0:
+            fold_augmentation_metrics = {
+                name: value / epoch_wl_metric_count
+                for name, value in epoch_wl_metric_sums.items()
+                if name.startswith(
+                    (
+                        "disagreement_augmentation_",
+                        "node_add_hard_negative_",
+                        "cross_class_node_add_hard_negative_",
+                    )
+                )
+                and not name.endswith(("_count", "_sum"))
+            }
+            if fold_augmentation_metrics:
+                split_augmentation_metrics.append(fold_augmentation_metrics)
+            tracked_metrics = [
+                "contrastive",
+                *sorted(name for name in epoch_wl_metric_sums if name != "contrastive"),
+            ]
+            metric_summary = ", ".join(
+                f"{name}={epoch_wl_metric_sums[name] if name.endswith('_count') else epoch_wl_metric_sums[name] / epoch_wl_metric_count:.4g}"
+                for name in tracked_metrics[:12]
+            )
+            print(
+                f"{dataset_name}/{model_type}/"
+                f"{'learned_wlcl' if args.affinity_mode == 'learned' else 'wlcl'} "
+                f"fold {split + 1} final_epoch_metrics: {metric_summary}",
+                flush=True,
+            )
 
         split_vals.append(best_val)
         split_tests.append(best_test)
+        for prediction in best_test_predictions:
+            oof_prediction_rows.append({**prediction, "fold": int(split)})
         for label in split_class_tests:
             split_class_tests[label].append(float(best_test_per_class.get(label, math.nan)))
         if use_contrastive and contrastive_loss is not None and args.affinity_mode == "learned":
             full_affinity = contrastive_loss.full_affinity()
             if full_affinity is not None:
                 learned_affinity_matrices.append(full_affinity.detach().cpu().numpy())
+        if (
+            use_contrastive
+            and contrastive_loss is not None
+            and contrastive_loss.order_scalar_logits is not None
+        ):
+            learned_order_weights.append(
+                best_order_weights
+                if best_order_weights is not None
+                else contrastive_loss.order_scalar_weights().detach().cpu().tolist()
+            )
         print(
             f"{dataset_name}/{model_type}/"
             f"{'learned_wlcl' if use_contrastive and args.affinity_mode == 'learned' else 'wlcl' if use_contrastive else 'baseline'} "
@@ -3164,7 +6566,17 @@ def train_variant(
         )
 
     elapsed = time.time() - start
-    variant = "learned_wlcl" if use_contrastive and args.affinity_mode == "learned" else "wlcl" if use_contrastive else "baseline"
+    learning_curve_plot = ""
+    if getattr(args, "save_learning_curves", False) and split_learning_curves:
+        plot_path = curve_dir / (
+            f"{safe_name(dataset_name)}_{model_type}_{variant}_{experiment_tag}_mean_std.png"
+        )
+        plot_learning_curves(
+            split_learning_curves,
+            plot_path,
+            title=f"{dataset_name} / {model_type} / {variant} / {experiment_tag}",
+        )
+        learning_curve_plot = str(plot_path)
     if use_contrastive and args.affinity_mode == "learned" and learned_affinity_matrices:
         affinity = np.mean(np.stack(learned_affinity_matrices, axis=0), axis=0)
         classes, affinity_cov = covariance_matrix(affinity, labels)
@@ -3194,6 +6606,23 @@ def train_variant(
         }
         metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 
+    if use_contrastive and learned_order_weights:
+        metadata_path = Path(wl_bundle["metadata"])
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        metadata["learned_order_scalars"] = {
+            "dataset": dataset_name,
+            "parameterization": "independent_sigmoid",
+            "range": [0.0, 1.0],
+            "sum_constraint": None,
+            "order_names": [f"{index + 1}-WL" for index in range(len(learned_order_weights[0]))],
+            "initial_weights": [1.0 / len(learned_order_weights[0])] * len(learned_order_weights[0]),
+            "fold_weights_at_best_validation_epoch": learned_order_weights,
+            "mean_weights": np.mean(np.asarray(learned_order_weights), axis=0).tolist(),
+            "loss_scaler": "learned_order_weight[order]",
+            "cv_note": "each fold trains its own scalar pair; values are selected at that fold's best validation epoch; mean_weights is the dataset-level CV summary",
+        }
+        metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+
     per_class_mean = {
         str(label): float(np.nanmean(values))
         for label, values in split_class_tests.items()
@@ -3202,6 +6631,127 @@ def train_variant(
         str(label): float(np.nanstd(values))
         for label, values in split_class_tests.items()
     }
+    augmentation_diagnostics: dict[str, float] = {}
+    for name in sorted({key for row in split_augmentation_metrics for key in row}):
+        values = [row[name] for row in split_augmentation_metrics if name in row]
+        augmentation_diagnostics[name] = float(np.mean(values))
+    augmentation_diagnostics.update(
+        {name: float(value) for name, value in sorted(augmentation_count_totals.items())}
+    )
+    mean_order_weights: list[float] = []
+    if learned_order_weights:
+        mean_order_weights = np.mean(np.asarray(learned_order_weights), axis=0).tolist()
+        for order_index, weight in enumerate(mean_order_weights, start=1):
+            augmentation_diagnostics[f"learned_order_weight_{order_index}wl"] = float(weight)
+    selected_total = augmentation_count_totals.get("disagreement_augmentation_selected_count", 0.0)
+    if selected_total > 0:
+        for sign in ("hard_negative", "hard_positive", "tie"):
+            count = augmentation_count_totals.get(f"disagreement_augmentation_{sign}_count", 0.0)
+            augmentation_diagnostics[f"disagreement_augmentation_{sign}_fraction_total"] = float(
+                count / selected_total
+            )
+    generated_total = augmentation_count_totals.get("disagreement_augmentation_generated_count", 0.0)
+    augmentation_diagnostics["disagreement_augmentation_candidate_to_selected_ratio"] = float(
+        generated_total / selected_total if selected_total > 0 else 0.0
+    )
+    node_add_selected = augmentation_count_totals.get("node_add_hard_negative_selected_count", 0.0)
+    node_add_pre_alignment_selected = augmentation_count_totals.get(
+        "node_add_hard_negative_pre_alignment_selected_count", 0.0
+    )
+    node_add_generated = augmentation_count_totals.get("node_add_hard_negative_generated_count", 0.0)
+    node_add_eligible = augmentation_count_totals.get("node_add_hard_negative_eligible_anchor_count", 0.0)
+    augmentation_diagnostics["node_add_hard_negative_candidate_to_selected_ratio"] = float(
+        node_add_generated / node_add_selected if node_add_selected > 0 else 0.0
+    )
+    augmentation_diagnostics["node_add_hard_negative_acceptance_rate"] = float(
+        node_add_selected / node_add_eligible if node_add_eligible > 0 else 0.0
+    )
+    augmentation_diagnostics["node_add_hard_negative_pre_alignment_acceptance_rate"] = float(
+        node_add_pre_alignment_selected / node_add_eligible if node_add_eligible > 0 else 0.0
+    )
+    augmentation_diagnostics["node_add_hard_negative_alignment_retention_rate"] = float(
+        node_add_selected / node_add_pre_alignment_selected
+        if node_add_pre_alignment_selected > 0
+        else 0.0
+    )
+    node_add_positive_alignment = augmentation_count_totals.get(
+        "node_add_hard_negative_positive_alignment_count", 0.0
+    )
+    augmentation_diagnostics["node_add_hard_negative_positive_alignment_rate"] = float(
+        node_add_positive_alignment / node_add_pre_alignment_selected
+        if node_add_pre_alignment_selected > 0
+        else 0.0
+    )
+    cross_prefix = "cross_class_node_add_hard_negative_"
+    cross_selected = augmentation_count_totals.get(cross_prefix + "selected_count", 0.0)
+    cross_pre_alignment_selected = augmentation_count_totals.get(
+        cross_prefix + "pre_alignment_selected_count", 0.0
+    )
+    cross_generated = augmentation_count_totals.get(cross_prefix + "generated_count", 0.0)
+    cross_eligible = augmentation_count_totals.get(cross_prefix + "eligible_anchor_count", 0.0)
+    augmentation_diagnostics[cross_prefix + "candidate_to_selected_ratio"] = float(
+        cross_generated / cross_selected if cross_selected > 0 else 0.0
+    )
+    augmentation_diagnostics[cross_prefix + "acceptance_rate"] = float(
+        cross_selected / cross_eligible if cross_eligible > 0 else 0.0
+    )
+    augmentation_diagnostics[cross_prefix + "pre_alignment_acceptance_rate"] = float(
+        cross_pre_alignment_selected / cross_eligible if cross_eligible > 0 else 0.0
+    )
+    augmentation_diagnostics[cross_prefix + "alignment_retention_rate"] = float(
+        cross_selected / cross_pre_alignment_selected
+        if cross_pre_alignment_selected > 0
+        else 0.0
+    )
+    cross_positive_alignment = augmentation_count_totals.get(
+        cross_prefix + "positive_alignment_count", 0.0
+    )
+    augmentation_diagnostics[cross_prefix + "positive_alignment_rate"] = float(
+        cross_positive_alignment / cross_pre_alignment_selected
+        if cross_pre_alignment_selected > 0
+        else 0.0
+    )
+    for metric_suffix in (
+        "embedding_similarity",
+        "target_wl_similarity",
+        "anchor_wl_dissimilarity",
+        "target_wl_advantage",
+    ):
+        metric_sum = augmentation_count_totals.get(
+            cross_prefix + "accepted_" + metric_suffix + "_sum", 0.0
+        )
+        augmentation_diagnostics[
+            cross_prefix + "accepted_" + metric_suffix + "_mean"
+        ] = float(metric_sum / cross_selected if cross_selected > 0 else 0.0)
+
+    classes = sorted(int(label) for label in np.unique(labels))
+    class_to_position = {label: position for position, label in enumerate(classes)}
+    confusion = np.zeros((len(classes), len(classes)), dtype=np.int64)
+    for row in oof_prediction_rows:
+        confusion[
+            class_to_position[int(row["true_label"])],
+            class_to_position[int(row["predicted_label"])],
+        ] += 1
+    row_totals = confusion.sum(axis=1, keepdims=True)
+    confusion_normalized = np.divide(
+        confusion,
+        row_totals,
+        out=np.zeros_like(confusion, dtype=np.float64),
+        where=row_totals > 0,
+    )
+    prediction_dir = out_dir / "predictions"
+    prediction_dir.mkdir(parents=True, exist_ok=True)
+    prediction_path = prediction_dir / (
+        f"{safe_name(dataset_name)}_{model_type}_{variant}_{experiment_tag}_oof.csv"
+    )
+    with prediction_path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=["graph_id", "fold", "true_label", "predicted_label"],
+            lineterminator="\n",
+        )
+        writer.writeheader()
+        writer.writerows(sorted(oof_prediction_rows, key=lambda item: int(item["graph_id"])))
     return TrainRecord(
         dataset=dataset_name,
         model=model_type,
@@ -3227,6 +6777,19 @@ def train_variant(
         node_label_mask_scope=args.node_label_mask_scope,
         wl_node_label_mask=args.wl_node_label_mask_name,
         gin_node_label_mask=args.gin_node_label_mask_name,
+        augmentation_diagnostics=json.dumps(augmentation_diagnostics, sort_keys=True),
+        learned_1wl_scalar_mean=float(mean_order_weights[0]) if mean_order_weights else math.nan,
+        learned_2wl_scalar_mean=float(mean_order_weights[1]) if len(mean_order_weights) > 1 else math.nan,
+        learned_order_weights_mean=json.dumps(mean_order_weights),
+        learned_order_weights_per_fold=json.dumps(learned_order_weights),
+        epochs_trained_mean=float(np.mean(epochs_trained_per_fold)) if epochs_trained_per_fold else 0.0,
+        epochs_trained_per_fold=json.dumps(epochs_trained_per_fold),
+        learning_curve_plot=learning_curve_plot,
+        confusion_matrix=json.dumps({"classes": classes, "matrix": confusion.tolist()}),
+        confusion_matrix_normalized=json.dumps(
+            {"classes": classes, "matrix": confusion_normalized.tolist()}
+        ),
+        oof_predictions=str(prediction_path),
     )
 
 
@@ -3572,9 +7135,11 @@ def write_report(records: list[TrainRecord], process_log: list[str], args, out_d
             "For anchor `i` and order `k`, the same-label positive distribution is:",
             "",
             "```text",
-            "q_{i,j,k} = exp(K_k(i,j) / tau_wl) / sum_{p: y_p=y_i, p!=i} exp(K_k(i,p) / tau_wl)",
-            "L_{i,k} = - sum_j q_{i,j,k} log softmax((z_i dot z_j) / tau)_j",
+            "P^+_{i,k} = {j != i: y_j=y_i, valid}",
+            "q_{i,j,k} = exp(K_k(i,j) / tau_wl) / sum_{p in P^+_{i,k}} exp(K_k(i,p) / tau_wl)",
+            "L_{i,k} = - sum_{j in P^+_{i,k}} q_{i,j,k} log softmax((z_i dot z_j) / tau)_j",
             "```",
+            "Every valid same-label pair remains in the positive target and InfoNCE denominator.",
             "",
             "Hard negatives are per-class/per-k different-label pairs whose `K_k(i,j)` is above the configured class/order quantile. Their logits receive an extra denominator boost, and an additional margin term pushes cosine similarity below `m`:",
             "",
@@ -3816,6 +7381,7 @@ def parse_args():
     parser.add_argument("--wl-orders", nargs="*", type=int, default=[1, 2, 3])
     parser.add_argument("--h1", type=int, default=3)
     parser.add_argument("--h2", type=int, default=2)
+    parser.add_argument("--wl2-pair-mode", choices=["ordered", "unordered"], default="ordered")
     parser.add_argument("--h3", type=int, default=2)
     parser.add_argument("--max-3wl-nodes", type=int, default=18)
     parser.add_argument("--max-3wl-work", type=int, default=0)
@@ -3852,18 +7418,68 @@ def parse_args():
         choices=[
             "random_noise",
             "hard_noise",
+            "stable_filtered_hard_noise",
+            "contextual_semihard_noise",
+            "contextual_bandpass_noise",
+            "contextual_infonce_topk",
+            "contextual_infonce_bandpass",
+            "contextual_infonce_positive_band",
+            "contextual_infonce_adaptive_band",
+            "contextual_infonce_lcb_band",
+            "contextual_infonce_lcb_consistent",
+            "contextual_infonce_quantile_consistent",
+            "contextual_infonce_curriculum_band",
+            "contextual_infonce_adaptive_sparse",
+            "contextual_infonce_lcb_sparse",
+            "contextual_infonce_lcb_sparse_consistent",
+            "contextual_infonce_lcb_kernel_consistent",
+            "contextual_semantic_triplet",
+            "contextual_semantic_mixup_nce",
+            "contextual_semantic_curriculum_mixup_nce",
+            "contextual_semantic_stopgrad_mixup_nce",
+            "contextual_semantic_bridge_mixup_nce",
+            "contextual_semantic_bridge_stopgrad_mixup_nce",
+            "contextual_semantic_adaptive_margin",
+            "contextual_semantic_logit_ranking",
+            "contextual_semantic_curriculum_logit_ranking",
+            "contextual_semantic_class_margin",
+            "contextual_semantic_encoder_triplet",
+            "contextual_infonce_positive_strata",
+            "contextual_infonce_false_negative_suppression",
+            "contextual_infonce_density_ratio",
+            "contextual_infonce_debiased_ratio",
+            "contextual_infonce_consistent_debiased",
+            "contextual_progcl_absolute_weight",
+            "contextual_progcl_relative_weight",
+            "contextual_infonce_importance",
+            "contextual_infonce_bandpass_importance",
+            "contextual_infonce_reliable_importance",
+            "contextual_infonce_stratified_hard",
+            "contextual_infonce_stratified_bandpass",
+            "contextual_infonce_stratified_reliable",
+            "contextual_memory_topk",
+            "contextual_memory_bandpass",
+            "contextual_memory_reliable",
             "dimdrop_noise",
             "projected_hard_noise",
             "filtered_random_noise",
             "dimdrop_projected_noise",
             "adaptive_dim_projected_noise",
+            "prototype_guarded_adaptive_dim_projected_noise",
             "balanced_hard_mixup",
             "prototype_margin",
             "compact_prototype_margin",
+            "positive_prototype_compactness",
             "prototype_nce",
             "balanced_prototype_nce",
+            "contextual_negative_prototype_nce",
             "ambiguous_hard_filter",
             "negative_uniformity",
+            "anchor_negative_uniformity",
+            "gated_anchor_negative_uniformity",
+            "stable_gated_anchor_negative_uniformity",
+            "thresholded_stable_gated_anchor_negative_uniformity",
+            "stratified_stable_gated_anchor_negative_uniformity",
             "supervised_supcon",
             "reliable_negative_separation",
             "debiased_negative_uniformity",
@@ -3871,6 +7487,8 @@ def parse_args():
             "safe_negative_uniformity",
             "ranked_negative_margin",
             "gated_ranked_negative_margin",
+            "curriculum_diverse_negative_margin",
+            "stable_anchor_negative_margin",
             "mochi_hard_mixup",
         ],
         default=[],
@@ -3901,6 +7519,16 @@ def parse_args():
     parser.add_argument("--reliable-prototype-temperature", type=float, default=0.2)
     parser.add_argument("--anchor-gate-temperature", type=float, default=0.1)
     parser.add_argument("--negative-anchor-budget", type=float, default=0.05)
+    parser.add_argument("--semantic-negative-k", type=int, default=4)
+    parser.add_argument("--semantic-negative-bandwidth", type=float, default=0.5)
+    parser.add_argument("--semantic-negative-max-overshoot", type=float, default=0.0)
+    parser.add_argument("--semantic-negative-mix", type=float, default=0.5)
+    parser.add_argument("--semantic-negative-temperature", type=float, default=0.2)
+    parser.add_argument("--semantic-logit-margin", type=float, default=0.2)
+    parser.add_argument("--semantic-negative-std-scale", type=float, default=1.0)
+    parser.add_argument("--semantic-negative-min-gap", type=float, default=0.0)
+    parser.add_argument("--semantic-bridge-alpha", type=float, default=0.75)
+    parser.add_argument("--semantic-positive-quantile", type=float, default=0.25)
     parser.add_argument("--negative-weight-warmup-epochs", type=int, default=0)
     parser.add_argument("--negative-weight-start-scale", type=float, default=1.0)
     parser.add_argument("--save-models", action="store_true")
@@ -3978,6 +7606,7 @@ def main() -> None:
                     orders=args.wl_orders,
                     h1=args.h1,
                     h2=args.h2,
+                    wl2_pair_mode=args.wl2_pair_mode,
                     h3=args.h3,
                     max_3wl_nodes=args.max_3wl_nodes,
                     max_3wl_work=args.max_3wl_work,

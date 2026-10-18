@@ -1,0 +1,29 @@
+{
+  "BZR": {
+    "semantic_negative_mix": 0.0
+  },
+  "COX2": {
+    "semantic_negative_mix": 0.25
+  },
+  "DHFR": {
+    "semantic_negative_mix": 0.5
+  },
+  "ENZYMES": {
+    "semantic_negative_mix": 0.5
+  },
+  "IMDB-BINARY": {
+    "semantic_negative_mix": 0.75
+  },
+  "MUTAG": {
+    "semantic_negative_mix": 0.1
+  },
+  "PTC_MR": {
+    "semantic_negative_mix": 0.5
+  },
+  "PROTEINS": {
+    "semantic_negative_mix": 0.5
+  },
+  "NCI1": {
+    "semantic_negative_mix": 0.5
+  }
+}

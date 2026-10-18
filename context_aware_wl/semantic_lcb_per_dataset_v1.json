@@ -1,0 +1,44 @@
+{
+  "BZR": {
+    "semantic_negative_std_scale": 0.5,
+    "semantic_negative_min_gap": 0.05,
+    "semantic_negative_bandwidth": 0.25,
+    "semantic_negative_k": 4
+  },
+  "COX2": {
+    "semantic_negative_std_scale": 1.0,
+    "semantic_negative_min_gap": 0.0,
+    "semantic_negative_bandwidth": 0.5,
+    "semantic_negative_k": 4
+  },
+  "DHFR": {
+    "semantic_negative_std_scale": 1.0,
+    "semantic_negative_min_gap": 0.0,
+    "semantic_negative_bandwidth": 0.5,
+    "semantic_negative_k": 4
+  },
+  "ENZYMES": {
+    "semantic_negative_std_scale": 0.0,
+    "semantic_negative_min_gap": 0.0,
+    "semantic_negative_bandwidth": 0.25,
+    "semantic_negative_k": 4
+  },
+  "IMDB-BINARY": {
+    "semantic_negative_std_scale": 1.5,
+    "semantic_negative_min_gap": 0.0,
+    "semantic_negative_bandwidth": 0.25,
+    "semantic_negative_k": 4
+  },
+  "MUTAG": {
+    "semantic_negative_std_scale": 1.5,
+    "semantic_negative_min_gap": 0.0,
+    "semantic_negative_bandwidth": 0.25,
+    "semantic_negative_k": 4
+  },
+  "PTC_MR": {
+    "semantic_negative_std_scale": 1.5,
+    "semantic_negative_min_gap": 0.0,
+    "semantic_negative_bandwidth": 0.25,
+    "semantic_negative_k": 4
+  }
+}

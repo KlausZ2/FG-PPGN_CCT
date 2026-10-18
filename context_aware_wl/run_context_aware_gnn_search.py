@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -36,6 +36,7 @@ sys.path.insert(0, str(CONTEXT_DIR))
 
 from run_context_aware_small3 import (  # noqa: E402
     CONTEXT_KERNEL_VARIANTS,
+    PAIRWISE_COLOR_KERNELS,
     ContextKernelVariant,
     context_aware_wl_kernel_from_features,
     safe_name,
@@ -63,7 +64,15 @@ from train_gin_gine_wl_node_labels import (  # noqa: E402
 )
 
 
-DEFAULT_DATASETS = ["MUTAG", "PTC_MR", "ENZYMES", "IMDB-BINARY", "BZR", "COX2", "DHFR"]
+DEFAULT_DATASETS = [
+    "MUTAG",
+    "PTC_MR",
+    "ENZYMES",
+    "IMDB-BINARY",
+    "COX2",
+    "PROTEINS",
+    "NCI1",
+]
 ALL_MODELS = ["gin", "gine", "dgcnn", "gcn", "graphsage", "gat", "pna"]
 MODEL_HINTS = {
     "MUTAG": ["dgcnn", "gin", "pna", "gine"],
@@ -73,8 +82,56 @@ MODEL_HINTS = {
     "BZR": ["gin", "gcn", "pna", "dgcnn"],
     "COX2": ["gcn", "pna", "gat", "gin"],
     "DHFR": ["dgcnn", "gin", "gcn", "pna"],
+    "PROTEINS": ["gin", "dgcnn", "gcn", "pna"],
+    "DD": ["dgcnn", "gin", "gcn", "pna"],
+    "NCI1": ["gin", "gcn", "pna", "dgcnn"],
 }
 DEFAULT_FUSIONS = ["ca_sep", "ca_sep_sharp", "ca_fused", "ca_learned"]
+EXPERIMENTAL_FUSIONS = ["ca_fused_learned", "hard_sep"]
+PER_DATASET_NEGATIVE_KEYS = {
+    "contrastive_weight",
+    "contrastive_tau",
+    "hard_logit_boost",
+    "hard_margin",
+    "hard_margin_weight",
+    "projected_negative_weight",
+    "hard_negative_noise_weight",
+    "negative_noise_std",
+    "negative_noise_max_ratio",
+    "ambiguous_negative_suppression",
+    "negative_anchor_budget",
+    "semantic_negative_mix",
+    "semantic_negative_temperature",
+    "semantic_logit_margin",
+    "semantic_negative_std_scale",
+    "semantic_negative_min_gap",
+    "semantic_bridge_alpha",
+    "semantic_positive_quantile",
+    "semantic_negative_k",
+    "semantic_negative_bandwidth",
+    "semantic_negative_max_overshoot",
+    "disagreement_weight",
+    "disagreement_candidates",
+    "disagreement_min_strength",
+    "disagreement_max_strength",
+    "disagreement_metric_tau",
+    "node_add_hard_negative_weight",
+    "cross_class_node_add_hard_negative_weight",
+    "cross_class_node_add_min_target_wl_similarity",
+    "cross_class_node_add_min_wl_advantage",
+    "node_add_candidates",
+    "node_add_edge_ratio",
+    "node_add_class_label_bias",
+    "node_add_informative_threshold",
+    "node_add_wl_iterations",
+    "node_add_wl2_iterations",
+    "node_add_max_wl_candidates_per_anchor",
+    "node_add_max_wl_anchors_per_batch",
+    "node_add_min_embedding_similarity",
+    "node_add_min_wl_dissimilarity",
+    "node_add_negative_margin",
+    "node_add_temperature",
+}
 
 
 @dataclass(frozen=True)
@@ -100,12 +157,17 @@ class BestGNNConfig:
     hidden_dim: int
     num_layers: int
     dropout: float
+    sortpool_k: int
     context_variant: str
     config_rank: int
     h1: int
     h2: int
     mask: tuple[int, ...]
+    weight_1wl: float
+    hard_blend: float
+    gamma: float
     source: str
+    wl2_pair_mode: str = "ordered"
 
 
 FALLBACK_CONFIGS = {
@@ -116,6 +178,9 @@ FALLBACK_CONFIGS = {
     "BZR": CandidateConfig("BZR", "ca_random_graph", 4, 3, tuple(), 0.25, 0.25, 2.00, 0.9012, 0.0078, "COMPLETED_PERFORMANCE_COMPARISON.md"),
     "COX2": CandidateConfig("COX2", "ca_cooccur_graph", 3, 1, tuple(), 1.00, 0.25, 1.00, 0.8501, 0.0150, "COMPLETED_PERFORMANCE_COMPARISON.md"),
     "DHFR": CandidateConfig("DHFR", "ca_cooccur_graph", 7, 1, (12, 13, 16, 28, 41, 47, 52), 0.25, 0.50, 0.50, 0.8598, 0.0283, "COMPLETED_PERFORMANCE_COMPARISON.md"),
+    "PROTEINS": CandidateConfig("PROTEINS", "ca_cooccur_graph", 3, 1, tuple(), 0.50, 0.50, 1.00, float("nan"), float("nan"), "pre-registered generic biochemical fallback"),
+    "DD": CandidateConfig("DD", "ca_cooccur_graph", 3, 1, tuple(), 0.50, 0.50, 1.00, float("nan"), float("nan"), "pre-registered generic biochemical fallback"),
+    "NCI1": CandidateConfig("NCI1", "ca_cooccur_graph", 3, 1, tuple(), 0.50, 0.50, 1.00, float("nan"), float("nan"), "pre-registered generic molecular fallback"),
 }
 
 
@@ -130,6 +195,10 @@ def read_best_gnn_configs(path: Path) -> dict[str, BestGNNConfig]:
             dataset = str(row.get("dataset", "")).strip().upper()
             if not dataset:
                 continue
+            fallback = FALLBACK_CONFIGS.get(dataset)
+            pair_mode = str(row.get("wl2_pair_mode") or "ordered").strip().lower()
+            if pair_mode not in {"ordered", "unordered"}:
+                raise ValueError(f"invalid wl2_pair_mode for {dataset} in {path}: {pair_mode}")
             configs[dataset] = BestGNNConfig(
                 dataset=dataset,
                 best_model=str(row.get("best_model", row.get("model", ""))).strip().lower(),
@@ -137,12 +206,17 @@ def read_best_gnn_configs(path: Path) -> dict[str, BestGNNConfig]:
                 hidden_dim=int(float(row.get("hidden_dim", 64))),
                 num_layers=int(float(row.get("num_layers", 3))),
                 dropout=float(row.get("dropout", 0.5)),
+                sortpool_k=int(float(row.get("sortpool_k", 30) or 30)),
                 context_variant=str(row.get("context_variant", row.get("variant", ""))).strip(),
                 config_rank=int(float(row.get("config_rank", 1))),
                 h1=int(float(row.get("h1", 1))),
                 h2=int(float(row.get("h2", 1))),
                 mask=parse_mask(row.get("mask", "[]")),
+                weight_1wl=float(row.get("weight_1wl", fallback.weight_1wl if fallback else 0.5)),
+                hard_blend=float(row.get("hard_blend", fallback.hard_blend if fallback else 0.5)),
+                gamma=float(row.get("gamma", fallback.gamma if fallback else 1.0)),
                 source=str(path),
+                wl2_pair_mode=pair_mode,
             )
     return configs
 
@@ -158,16 +232,32 @@ def best_gnn_config_for_dataset(args: argparse.Namespace, dataset_name: str) -> 
 
 
 def specialize_args_for_dataset(args: argparse.Namespace, dataset_name: str) -> argparse.Namespace:
-    best = best_gnn_config_for_dataset(args, dataset_name)
-    if best is None:
-        return args
     local_args = copy.copy(args)
-    local_args.models = [best.best_model]
-    local_args.fusions = [best.fusion]
-    local_args.hidden_dim = int(best.hidden_dim)
-    local_args.num_layers = int(best.num_layers)
-    local_args.dropout = float(best.dropout)
-    local_args.top_configs_per_dataset = max(int(args.top_configs_per_dataset), int(best.config_rank), 1)
+    best = best_gnn_config_for_dataset(args, dataset_name)
+    if best is not None:
+        local_args.models = [best.best_model]
+        local_args.fusions = [best.fusion]
+        local_args.hidden_dim = int(best.hidden_dim)
+        local_args.num_layers = int(best.num_layers)
+        local_args.dropout = float(best.dropout)
+        local_args.sortpool_k = int(best.sortpool_k)
+        local_args.top_configs_per_dataset = max(int(args.top_configs_per_dataset), int(best.config_rank), 1)
+
+    if getattr(args, "wl2_pair_mode", "auto") == "auto":
+        local_args.wl2_pair_mode = best.wl2_pair_mode if best is not None else "ordered"
+
+    config_path = getattr(args, "per_dataset_negative_config", None)
+    if config_path:
+        config_path = Path(config_path).expanduser().resolve()
+        payload = json.loads(config_path.read_text(encoding="utf-8"))
+        overrides = payload.get(dataset_name.upper(), {})
+        if not isinstance(overrides, dict):
+            raise TypeError(f"per-dataset negative config for {dataset_name} must be an object")
+        unknown = sorted(set(overrides) - PER_DATASET_NEGATIVE_KEYS)
+        if unknown:
+            raise ValueError(f"unsupported per-dataset negative keys for {dataset_name}: {unknown}")
+        for key, value in overrides.items():
+            setattr(local_args, key, value)
     return local_args
 
 
@@ -175,35 +265,28 @@ def select_candidate_configs(dataset_name: str, args: argparse.Namespace) -> lis
     best = best_gnn_config_for_dataset(args, dataset_name)
     if best is None:
         return read_svm_candidates(dataset_name, args.svm_runs_dir, args.top_configs_per_dataset)
-
-    search_k = max(int(args.top_configs_per_dataset), int(best.config_rank), 50)
-    candidates = read_svm_candidates(dataset_name, args.svm_runs_dir, search_k)
-    if not candidates:
-        return []
-
-    for candidate in candidates:
-        if (
-            candidate.variant == best.context_variant
-            and int(candidate.h1) == int(best.h1)
-            and int(candidate.h2) == int(best.h2)
-            and tuple(candidate.mask) == tuple(best.mask)
-        ):
-            return [candidate]
-
-    rank_idx = int(best.config_rank) - 1
-    if 0 <= rank_idx < len(candidates):
-        chosen = candidates[rank_idx]
-        print(
-            f"{dataset_name}: WARNING best-config exact WL key not found; using candidate rank "
-            f"{best.config_rank}: {chosen.variant} h=({chosen.h1},{chosen.h2}) mask={list(chosen.mask)}",
-            flush=True,
+    if best.context_variant not in CONTEXT_KERNEL_VARIANTS:
+        raise ValueError(
+            f"unknown context variant in {best.source}: {best.context_variant}; "
+            f"available={sorted(CONTEXT_KERNEL_VARIANTS)}"
         )
-        return [chosen]
-
-    raise RuntimeError(
-        f"could not resolve best context-GNN candidate for {dataset_name}: "
-        f"{best.context_variant} h=({best.h1},{best.h2}) mask={list(best.mask)}"
-    )
+    # A current-model config is self-contained: it must not depend on archived
+    # experiment rows merely to reconstruct the WL candidate used by the model.
+    return [
+        CandidateConfig(
+            dataset=dataset_name,
+            variant=best.context_variant,
+            h1=best.h1,
+            h2=best.h2,
+            mask=best.mask,
+            weight_1wl=best.weight_1wl,
+            hard_blend=best.hard_blend,
+            gamma=best.gamma,
+            svm_acc=float("nan"),
+            svm_std=float("nan"),
+            source=best.source,
+        )
+    ]
 
 
 def parse_mask(text: str) -> tuple[int, ...]:
@@ -346,12 +429,20 @@ def resolve_models_for_dataset(model_args: list[str], dataset_name: str) -> list
     return list(dict.fromkeys(models))
 
 
-def make_train_args(args: argparse.Namespace, *, affinity_mode: str, node_label_mask_name: str) -> SimpleNamespace:
+def make_train_args(
+    args: argparse.Namespace,
+    *,
+    affinity_mode: str,
+    node_label_mask_name: str,
+    learn_order_scalars: bool = False,
+) -> SimpleNamespace:
     return SimpleNamespace(
+        wl2_pair_mode=getattr(args, "wl2_pair_mode", "ordered"),
         affinity_dropout=args.affinity_dropout,
         affinity_hidden_dim=args.affinity_hidden_dim,
         affinity_mode=affinity_mode,
         affinity_supervision_weight=args.affinity_supervision_weight,
+        learn_order_scalars=bool(learn_order_scalars),
         batch_size=args.batch_size,
         contrastive_tau=args.contrastive_tau,
         contrastive_weight=args.contrastive_weight,
@@ -389,6 +480,60 @@ def make_train_args(args: argparse.Namespace, *, affinity_mode: str, node_label_
         reliable_uniformity_weight=args.reliable_uniformity_weight,
         negative_weight_warmup_epochs=args.negative_weight_warmup_epochs,
         negative_weight_start_scale=args.negative_weight_start_scale,
+        semantic_negative_k=args.semantic_negative_k,
+        semantic_negative_bandwidth=args.semantic_negative_bandwidth,
+        semantic_negative_max_overshoot=args.semantic_negative_max_overshoot,
+        semantic_negative_mix=args.semantic_negative_mix,
+        semantic_negative_temperature=args.semantic_negative_temperature,
+        semantic_logit_margin=args.semantic_logit_margin,
+        semantic_negative_std_scale=args.semantic_negative_std_scale,
+        semantic_negative_min_gap=args.semantic_negative_min_gap,
+        semantic_bridge_alpha=args.semantic_bridge_alpha,
+        semantic_positive_quantile=args.semantic_positive_quantile,
+        disagreement_weight=args.disagreement_weight,
+        disagreement_candidates=args.disagreement_candidates,
+        disagreement_min_strength=args.disagreement_min_strength,
+        disagreement_max_strength=args.disagreement_max_strength,
+        disagreement_metric_tau=args.disagreement_metric_tau,
+        node_add_hard_negative_weight=getattr(args, "node_add_hard_negative_weight", 0.05),
+        cross_class_node_add_hard_negative_weight=getattr(
+            args, "cross_class_node_add_hard_negative_weight", 0.05
+        ),
+        cross_class_node_add_min_target_wl_similarity=getattr(
+            args, "cross_class_node_add_min_target_wl_similarity", 0.4
+        ),
+        cross_class_node_add_min_wl_advantage=getattr(
+            args, "cross_class_node_add_min_wl_advantage", 0.0
+        ),
+        node_add_candidates=getattr(args, "node_add_candidates", 4),
+        node_add_edge_ratio=getattr(args, "node_add_edge_ratio", 0.1),
+        node_add_class_label_bias=getattr(args, "node_add_class_label_bias", 0.8),
+        node_add_informative_threshold=getattr(args, "node_add_informative_threshold", 0.05),
+        node_add_wl_iterations=getattr(args, "node_add_wl_iterations", 3),
+        node_add_wl2_iterations=getattr(args, "node_add_wl2_iterations", 1),
+        node_add_max_wl_candidates_per_anchor=getattr(
+            args, "node_add_max_wl_candidates_per_anchor", 0
+        ),
+        node_add_max_wl_anchors_per_batch=getattr(
+            args, "node_add_max_wl_anchors_per_batch", 0
+        ),
+        node_add_min_embedding_similarity=getattr(args, "node_add_min_embedding_similarity", 0.5),
+        node_add_min_wl_dissimilarity=getattr(args, "node_add_min_wl_dissimilarity", 0.2),
+        node_add_negative_margin=getattr(args, "node_add_negative_margin", 0.2),
+        node_add_temperature=getattr(args, "node_add_temperature", 0.1),
+        node_add_validation_gradient_alignment=getattr(
+            args, "node_add_validation_gradient_alignment", False
+        ),
+        node_add_validation_gradient_threshold=getattr(
+            args, "node_add_validation_gradient_threshold", 0.0
+        ),
+        node_add_validation_gradient_scope=getattr(
+            args, "node_add_validation_gradient_scope", "encoder"
+        ),
+        early_stopping_patience=args.early_stopping_patience,
+        early_stopping_min_epochs=args.early_stopping_min_epochs,
+        early_stopping_min_delta=args.early_stopping_min_delta,
+        save_learning_curves=args.save_learning_curves,
         hidden_dim=args.hidden_dim,
         lr=args.lr,
         lr_decay_gamma=args.lr_decay_gamma,
@@ -420,6 +565,16 @@ def context_kernels_for_config(
     args: argparse.Namespace,
     soft_device: torch.device,
 ) -> tuple[np.ndarray, np.ndarray, dict]:
+    context_base_mode = getattr(args, "context_base_mode", "profile")
+    if context_base_mode != "profile":
+        # Keep the configured variant name so all other context/token settings
+        # and deterministic seed offsets remain unchanged.  This override is
+        # primarily for isolating color-embedding pretraining ablations.
+        variant = replace(variant, base_mode=context_base_mode)
+    context_weight = getattr(args, "context_weight", None)
+    if context_weight is not None:
+        # Keep the variant name (and therefore embedding seeds) unchanged.
+        variant = replace(variant, context_weight=float(context_weight))
     _, K1, info1 = context_aware_wl_kernel_from_features(
         features_1,
         variant=variant,
@@ -435,6 +590,7 @@ def context_kernels_for_config(
         seed=args.seed + stable_offset(config.variant) + config.h1 * 1009,
         device=soft_device,
         init_mode=args.soft_wl_init_mode,
+        color_pair_kernel=args.color_pair_kernel,
     )
     _, K2, info2 = context_aware_wl_kernel_from_features(
         features_2,
@@ -451,6 +607,7 @@ def context_kernels_for_config(
         seed=args.seed + stable_offset(config.variant) + config.h2 * 2029,
         device=soft_device,
         init_mode=args.soft_wl_init_mode,
+        color_pair_kernel=args.color_pair_kernel,
     )
     return normalize_kernel(K1), normalize_kernel(K2), {"1": info1, "2": info2}
 
@@ -582,7 +739,14 @@ def build_fusion_bundle(
     args: argparse.Namespace,
     out_dir: Path,
 ) -> dict:
-    if fusion == "ca_sep":
+    if fusion == "hard_sep":
+        kernels = [K1_hard, K2_hard]
+        raw_kernels = kernels
+        kernel_names = [
+            f"exact hard 1-WL h={config.h1}",
+            f"exact hard 2-WL h={config.h2} {args.wl2_pair_mode} pairs",
+        ]
+    elif fusion == "ca_sep":
         kernels = [K1_ctx, K2_ctx]
         raw_kernels = kernels
         kernel_names = [f"{config.variant} 1-WL h={config.h1}", f"{config.variant} 2-WL h={config.h2}"]
@@ -605,7 +769,7 @@ def build_fusion_bundle(
         raw_kernels = kernels
         kernel_names = [f"{config.variant} fused w1={config.weight_1wl:g} hard={config.hard_blend:g} gamma={config.gamma:g}"]
     else:
-        raise ValueError(f"unknown fusion: {fusion}; available={DEFAULT_FUSIONS + ['ca_fused_learned']}")
+        raise ValueError(f"unknown fusion: {fusion}; available={DEFAULT_FUSIONS + EXPERIMENTAL_FUSIONS}")
 
     prefix = out_dir / safe_name(dataset_name) / f"config{config_rank:02d}_{config.variant}_{mask_name(config.mask)}_h{config.h1}_{config.h2}" / fusion / "wl_context_gnn"
     return build_bundle_from_kernels(
@@ -643,24 +807,66 @@ def result_row(
             "context_variant": config.variant,
             "fusion": fusion,
             "affinity_mode": affinity_mode,
+            "learn_order_scalars": bool(
+                getattr(train_args, "learn_order_scalars", False)
+            ),
             "h1": int(config.h1),
             "h2": int(config.h2),
             "mask": json.dumps(list(config.mask)),
-            "weight_1wl": float(config.weight_1wl),
-            "hard_blend": float(config.hard_blend),
-            "gamma": float(config.gamma),
             "svm_acc": float(config.svm_acc),
             "svm_std": float(config.svm_std),
             "candidate_source": source,
         }
     )
+    if fusion in {"ca_fused", "ca_fused_learned"}:
+        row["weight_1wl"] = float(config.weight_1wl)
+    if fusion in {"ca_sep_sharp", "ca_learned", "ca_fused", "ca_fused_learned"}:
+        row["hard_blend"] = float(config.hard_blend)
+        row["gamma"] = float(config.gamma)
     if train_args is not None:
         row.update(
             {
                 "hidden_dim": int(train_args.hidden_dim),
+                "wl2_pair_mode": getattr(train_args, "wl2_pair_mode", "ordered"),
                 "num_layers": int(train_args.num_layers),
                 "dropout": float(train_args.dropout),
                 "projection_dim": int(train_args.projection_dim),
+                "sortpool_k": int(train_args.sortpool_k),
+                "negative_schemes": json.dumps(list(train_args.negative_schemes)),
+                "disagreement_weight": float(train_args.disagreement_weight),
+                "disagreement_candidates": int(train_args.disagreement_candidates),
+                "disagreement_min_strength": float(train_args.disagreement_min_strength),
+                "disagreement_max_strength": float(train_args.disagreement_max_strength),
+                "disagreement_metric_tau": float(train_args.disagreement_metric_tau),
+                "node_add_hard_negative_weight": float(train_args.node_add_hard_negative_weight),
+                "cross_class_node_add_hard_negative_weight": float(
+                    train_args.cross_class_node_add_hard_negative_weight
+                ),
+                "cross_class_node_add_min_target_wl_similarity": float(
+                    train_args.cross_class_node_add_min_target_wl_similarity
+                ),
+                "cross_class_node_add_min_wl_advantage": float(
+                    train_args.cross_class_node_add_min_wl_advantage
+                ),
+                "node_add_candidates": int(train_args.node_add_candidates),
+                "node_add_edge_ratio": float(train_args.node_add_edge_ratio),
+                "node_add_class_label_bias": float(train_args.node_add_class_label_bias),
+                "node_add_informative_threshold": float(train_args.node_add_informative_threshold),
+                "node_add_wl_iterations": int(train_args.node_add_wl_iterations),
+                "node_add_wl2_iterations": int(train_args.node_add_wl2_iterations),
+                "node_add_max_wl_candidates_per_anchor": int(
+                    train_args.node_add_max_wl_candidates_per_anchor
+                ),
+                "node_add_max_wl_anchors_per_batch": int(
+                    train_args.node_add_max_wl_anchors_per_batch
+                ),
+                "node_add_min_embedding_similarity": float(train_args.node_add_min_embedding_similarity),
+                "node_add_min_wl_dissimilarity": float(train_args.node_add_min_wl_dissimilarity),
+                "node_add_negative_margin": float(train_args.node_add_negative_margin),
+                "node_add_temperature": float(train_args.node_add_temperature),
+                "early_stopping_patience": int(train_args.early_stopping_patience),
+                "early_stopping_min_epochs": int(train_args.early_stopping_min_epochs),
+                "early_stopping_min_delta": float(train_args.early_stopping_min_delta),
             }
         )
     return row
@@ -718,6 +924,12 @@ def write_report(out_dir: Path, args: argparse.Namespace, rows: list[dict], fail
         f"- Ambiguous negative suppression: {args.ambiguous_negative_suppression}",
         f"- Reliable negative power/floor/prototype/uniformity: {args.reliable_negative_power}/{args.reliable_negative_floor}/{args.reliable_prototype_weight}/{args.reliable_uniformity_weight}",
         f"- Negative weight warmup/start-scale: {args.negative_weight_warmup_epochs}/{args.negative_weight_start_scale}",
+        f"- Disagreement candidates/strength/tau/weight: {args.disagreement_candidates}/{args.disagreement_min_strength}-{args.disagreement_max_strength}/{args.disagreement_metric_tau}/{args.disagreement_weight}",
+        f"- Node-add candidates/edge-ratio/label-bias/weight: {args.node_add_candidates}/{args.node_add_edge_ratio}/{args.node_add_class_label_bias}/{args.node_add_hard_negative_weight}",
+        f"- Cross-class node-add weight/target-WL-sim/target-advantage gates: {args.cross_class_node_add_hard_negative_weight}/{args.cross_class_node_add_min_target_wl_similarity}/{args.cross_class_node_add_min_wl_advantage}",
+        f"- Node-add informative/1-WL-depth/2-WL-depth/WL-candidates-per-anchor/WL-anchors-per-batch/GNN-sim/joint-WL-dissim gates: {args.node_add_informative_threshold}/{args.node_add_wl_iterations}/{args.node_add_wl2_iterations}/{args.node_add_max_wl_candidates_per_anchor}/{args.node_add_max_wl_anchors_per_batch}/{args.node_add_min_embedding_similarity}/{args.node_add_min_wl_dissimilarity}",
+        f"- Early stopping patience/min-epochs/min-delta: {args.early_stopping_patience}/{args.early_stopping_min_epochs}/{args.early_stopping_min_delta}",
+        f"- Save learning curves: {args.save_learning_curves}",
         "",
         "## Best By Dataset",
         "",
@@ -803,11 +1015,15 @@ def run_dataset(dataset_name: str, args: argparse.Namespace, out_dir: Path) -> t
             graph_sizes = np.asarray([graph_size(graph) for graph in graphs], dtype=np.int64)
             print(
                 f"{dataset_name}: config {config_rank}/{len(candidates)} {config.variant} "
-                f"h=({config.h1},{config.h2}) mask={list(config.mask)} svm={config.svm_acc:.4f}",
+                f"h=({config.h1},{config.h2}) mask={list(config.mask)} "
+                f"wl2_mode={args.wl2_mode} pair_mode={args.wl2_pair_mode} svm={config.svm_acc:.4f}",
                 flush=True,
             )
             features_1 = wl1_features(graphs, config.h1)
-            features_2 = wl2_features(graphs, config.h2)
+            if args.wl2_mode == "wl1_proxy":
+                features_2 = wl1_features(graphs, config.h2)
+            else:
+                features_2 = wl2_features(graphs, config.h2, pair_mode=args.wl2_pair_mode)
             K1_hard = hard_kernel_from_features_fast(features_1)
             K2_hard = hard_kernel_from_features_fast(features_2)
             start = time.time()
@@ -819,6 +1035,13 @@ def run_dataset(dataset_name: str, args: argparse.Namespace, out_dir: Path) -> t
                 args=args,
                 soft_device=soft_device,
             )
+            context_info["feature_bank_1"] = f"WL1(h={config.h1})"
+            context_info["feature_bank_2"] = (
+                f"WL1(h={config.h2}) scalable proxy"
+                if args.wl2_mode == "wl1_proxy"
+                else f"WL2(h={config.h2}) exact {args.wl2_pair_mode} pairs"
+            )
+            context_info["wl2_pair_mode"] = args.wl2_pair_mode
             context_info_path = dataset_dir / f"config{config_rank:02d}_{config.variant}_{mask_name(config.mask)}_context_info.json"
             context_info_path.write_text(json.dumps(context_info, indent=2, default=str), encoding="utf-8")
             print(f"{dataset_name}: context kernels ready in {time.time() - start:.1f}s", flush=True)
@@ -857,6 +1080,7 @@ def run_dataset(dataset_name: str, args: argparse.Namespace, out_dir: Path) -> t
                 )
                 if args.include_baseline and model_type not in baseline_done:
                     train_args = make_train_args(args, affinity_mode="fixed", node_label_mask_name=node_label_mask_name)
+                    train_args.experiment_tag = "baseline"
                     record = train_variant(
                         dataset_name=dataset_name,
                         data_list=data_list,
@@ -886,7 +1110,13 @@ def run_dataset(dataset_name: str, args: argparse.Namespace, out_dir: Path) -> t
                     write_csv(dataset_dir / "context_aware_gnn_rows.partial.csv", rows)
                 for fusion, wl_bundle in bundles.items():
                     affinity_mode = "learned" if fusion in {"ca_learned", "ca_fused_learned"} else "fixed"
-                    train_args = make_train_args(args, affinity_mode=affinity_mode, node_label_mask_name=node_label_mask_name)
+                    train_args = make_train_args(
+                        args,
+                        affinity_mode=affinity_mode,
+                        node_label_mask_name=node_label_mask_name,
+                        learn_order_scalars=fusion == "ca_sep",
+                    )
+                    train_args.experiment_tag = fusion
                     record = train_variant(
                         dataset_name=dataset_name,
                         data_list=data_list,
@@ -974,6 +1204,7 @@ def run_sequential(args: argparse.Namespace) -> list[dict]:
 
 
 def worker_command(args: argparse.Namespace, dataset_name: str, out_root: Path) -> list[str]:
+    args = specialize_args_for_dataset(args, dataset_name)
     cmd = [
         sys.executable,
         str(Path(__file__).resolve()),
@@ -1032,8 +1263,16 @@ def worker_command(args: argparse.Namespace, dataset_name: str, out_root: Path) 
         args.node_label_mask_scope,
         "--context-dim",
         str(args.context_dim),
+        "--wl2-mode",
+        args.wl2_mode,
+        "--wl2-pair-mode",
+        args.wl2_pair_mode,
         "--context-alpha",
         str(args.context_alpha),
+        "--color-pair-kernel",
+        args.color_pair_kernel,
+        "--context-base-mode",
+        args.context_base_mode,
         "--soft-wl-epochs",
         str(args.soft_wl_epochs),
         "--soft-wl-samples-per-graph",
@@ -1120,6 +1359,78 @@ def worker_command(args: argparse.Namespace, dataset_name: str, out_root: Path) 
         str(args.negative_weight_warmup_epochs),
         "--negative-weight-start-scale",
         str(args.negative_weight_start_scale),
+        "--semantic-negative-k",
+        str(args.semantic_negative_k),
+        "--semantic-negative-bandwidth",
+        str(args.semantic_negative_bandwidth),
+        "--semantic-negative-max-overshoot",
+        str(args.semantic_negative_max_overshoot),
+        "--semantic-negative-mix",
+        str(args.semantic_negative_mix),
+        "--semantic-negative-temperature",
+        str(args.semantic_negative_temperature),
+        "--semantic-logit-margin",
+        str(args.semantic_logit_margin),
+        "--semantic-negative-std-scale",
+        str(args.semantic_negative_std_scale),
+        "--semantic-negative-min-gap",
+        str(args.semantic_negative_min_gap),
+        "--semantic-bridge-alpha",
+        str(args.semantic_bridge_alpha),
+        "--semantic-positive-quantile",
+        str(args.semantic_positive_quantile),
+        "--disagreement-weight",
+        str(args.disagreement_weight),
+        "--disagreement-candidates",
+        str(args.disagreement_candidates),
+        "--disagreement-min-strength",
+        str(args.disagreement_min_strength),
+        "--disagreement-max-strength",
+        str(args.disagreement_max_strength),
+        "--disagreement-metric-tau",
+        str(args.disagreement_metric_tau),
+        "--node-add-hard-negative-weight",
+        str(args.node_add_hard_negative_weight),
+        "--cross-class-node-add-hard-negative-weight",
+        str(args.cross_class_node_add_hard_negative_weight),
+        "--cross-class-node-add-min-target-wl-similarity",
+        str(args.cross_class_node_add_min_target_wl_similarity),
+        "--cross-class-node-add-min-wl-advantage",
+        str(args.cross_class_node_add_min_wl_advantage),
+        "--node-add-candidates",
+        str(args.node_add_candidates),
+        "--node-add-edge-ratio",
+        str(args.node_add_edge_ratio),
+        "--node-add-class-label-bias",
+        str(args.node_add_class_label_bias),
+        "--node-add-informative-threshold",
+        str(args.node_add_informative_threshold),
+        "--node-add-wl-iterations",
+        str(args.node_add_wl_iterations),
+        "--node-add-wl2-iterations",
+        str(args.node_add_wl2_iterations),
+        "--node-add-max-wl-candidates-per-anchor",
+        str(args.node_add_max_wl_candidates_per_anchor),
+        "--node-add-max-wl-anchors-per-batch",
+        str(args.node_add_max_wl_anchors_per_batch),
+        "--node-add-min-embedding-similarity",
+        str(args.node_add_min_embedding_similarity),
+        "--node-add-min-wl-dissimilarity",
+        str(args.node_add_min_wl_dissimilarity),
+        "--node-add-negative-margin",
+        str(args.node_add_negative_margin),
+        "--node-add-temperature",
+        str(args.node_add_temperature),
+        "--node-add-validation-gradient-threshold",
+        str(args.node_add_validation_gradient_threshold),
+        "--node-add-validation-gradient-scope",
+        args.node_add_validation_gradient_scope,
+        "--early-stopping-patience",
+        str(args.early_stopping_patience),
+        "--early-stopping-min-epochs",
+        str(args.early_stopping_min_epochs),
+        "--early-stopping-min-delta",
+        str(args.early_stopping_min_delta),
         "--affinity-hidden-dim",
         str(args.affinity_hidden_dim),
         "--affinity-dropout",
@@ -1133,10 +1444,16 @@ def worker_command(args: argparse.Namespace, dataset_name: str, out_root: Path) 
         cmd.extend(["--negative-schemes", *args.negative_schemes])
     if args.include_baseline:
         cmd.append("--include-baseline")
+    if args.save_learning_curves:
+        cmd.append("--save-learning-curves")
+    if args.node_add_validation_gradient_alignment:
+        cmd.append("--node-add-validation-gradient-alignment")
     if args.no_cuda:
         cmd.append("--no-cuda")
     if args.use_best_gnn_configs:
         cmd.append("--use-best-gnn-configs")
+    if getattr(args, "context_weight", None) is not None:
+        cmd.extend(["--context-weight", str(args.context_weight)])
     return cmd
 
 
@@ -1214,7 +1531,7 @@ def run_parallel(args: argparse.Namespace) -> list[dict]:
     return rows
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="*", default=DEFAULT_DATASETS)
     parser.add_argument("--models", nargs="*", default=["auto"])
@@ -1222,7 +1539,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--data-root", type=Path, default=ROOT / "data/TUDataset")
     parser.add_argument("--runs-dir", type=Path, default=CONTEXT_DIR / "runs")
     parser.add_argument("--svm-runs-dir", type=Path, default=CONTEXT_DIR / "runs")
-    parser.add_argument("--best-gnn-config-csv", type=Path, default=CONTEXT_DIR / "gnn_context_aware_best.csv")
+    parser.add_argument("--best-gnn-config-csv", type=Path, default=ROOT / "configs/ca_gnn_current.csv")
+    parser.add_argument("--per-dataset-negative-config", type=Path, default=None)
     parser.add_argument("--use-best-gnn-configs", action="store_true")
     parser.add_argument("--run-name", type=str, default="")
     parser.add_argument("--seed", type=int, default=20260712)
@@ -1251,6 +1569,33 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--node-label-mask-scope", choices=["both", "wl", "gin"], default="both")
     parser.add_argument("--context-dim", type=int, default=128)
     parser.add_argument("--context-alpha", type=float, default=1.0)
+    parser.add_argument(
+        "--color-pair-kernel",
+        choices=PAIRWISE_COLOR_KERNELS,
+        default="graph_sum",
+        help=(
+            "Process every cross-graph color-token dot product before aggregation; "
+            "graph_sum preserves the current implementation."
+        ),
+    )
+    parser.add_argument(
+        "--context-base-mode",
+        choices=["profile", "random", "cooccur"],
+        default="profile",
+        help="Override only color-token base embedding construction; profile preserves the configured variant.",
+    )
+    parser.add_argument(
+        "--context-weight", type=float, default=None,
+        help="Override only the same-graph color context coefficient; 0 removes its addition while retaining scalar features and pooling.",
+    )
+    parser.add_argument("--wl2-pair-mode", choices=["auto", "ordered", "unordered"], default="auto",
+                        help="auto reads the per-dataset best profile; explicit modes override it.")
+    parser.add_argument(
+        "--wl2-mode",
+        choices=["exact", "wl1_proxy"],
+        default="exact",
+        help="Use exact 2-WL features or a scalable second 1-WL context bank.",
+    )
     parser.add_argument("--soft-wl-epochs", type=int, default=5)
     parser.add_argument("--soft-wl-samples-per-graph", type=int, default=64)
     parser.add_argument("--soft-wl-negatives", type=int, default=5)
@@ -1273,18 +1618,68 @@ def parse_args() -> argparse.Namespace:
         choices=[
             "random_noise",
             "hard_noise",
+            "stable_filtered_hard_noise",
+            "contextual_semihard_noise",
+            "contextual_bandpass_noise",
+            "contextual_infonce_topk",
+            "contextual_infonce_bandpass",
+            "contextual_infonce_positive_band",
+            "contextual_infonce_adaptive_band",
+            "contextual_infonce_lcb_band",
+            "contextual_infonce_lcb_consistent",
+            "contextual_infonce_quantile_consistent",
+            "contextual_infonce_curriculum_band",
+            "contextual_infonce_adaptive_sparse",
+            "contextual_infonce_lcb_sparse",
+            "contextual_infonce_lcb_sparse_consistent",
+            "contextual_infonce_lcb_kernel_consistent",
+            "contextual_semantic_triplet",
+            "contextual_semantic_mixup_nce",
+            "contextual_semantic_curriculum_mixup_nce",
+            "contextual_semantic_stopgrad_mixup_nce",
+            "contextual_semantic_bridge_mixup_nce",
+            "contextual_semantic_bridge_stopgrad_mixup_nce",
+            "contextual_semantic_adaptive_margin",
+            "contextual_semantic_logit_ranking",
+            "contextual_semantic_curriculum_logit_ranking",
+            "contextual_semantic_class_margin",
+            "contextual_semantic_encoder_triplet",
+            "contextual_infonce_positive_strata",
+            "contextual_infonce_false_negative_suppression",
+            "contextual_infonce_density_ratio",
+            "contextual_infonce_debiased_ratio",
+            "contextual_infonce_consistent_debiased",
+            "contextual_progcl_absolute_weight",
+            "contextual_progcl_relative_weight",
+            "contextual_infonce_importance",
+            "contextual_infonce_bandpass_importance",
+            "contextual_infonce_reliable_importance",
+            "contextual_infonce_stratified_hard",
+            "contextual_infonce_stratified_bandpass",
+            "contextual_infonce_stratified_reliable",
+            "contextual_memory_topk",
+            "contextual_memory_bandpass",
+            "contextual_memory_reliable",
             "dimdrop_noise",
             "projected_hard_noise",
             "filtered_random_noise",
             "dimdrop_projected_noise",
             "adaptive_dim_projected_noise",
+            "prototype_guarded_adaptive_dim_projected_noise",
             "balanced_hard_mixup",
             "prototype_margin",
             "compact_prototype_margin",
+            "positive_prototype_compactness",
             "prototype_nce",
             "balanced_prototype_nce",
+            "contextual_negative_prototype_nce",
             "ambiguous_hard_filter",
             "negative_uniformity",
+            "anchor_negative_uniformity",
+            "gated_anchor_negative_uniformity",
+            "stable_gated_anchor_negative_uniformity",
+            "thresholded_stable_gated_anchor_negative_uniformity",
+            "stratified_stable_gated_anchor_negative_uniformity",
             "supervised_supcon",
             "reliable_negative_separation",
             "debiased_negative_uniformity",
@@ -1292,7 +1687,12 @@ def parse_args() -> argparse.Namespace:
             "safe_negative_uniformity",
             "ranked_negative_margin",
             "gated_ranked_negative_margin",
+            "curriculum_diverse_negative_margin",
+            "stable_anchor_negative_margin",
             "mochi_hard_mixup",
+            "disagreement_augmentation",
+            "node_addition_hard_negative",
+            "cross_class_node_addition_hard_negative",
         ],
         default=[],
     )
@@ -1323,6 +1723,63 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--negative-anchor-budget", type=float, default=0.05)
     parser.add_argument("--negative-weight-warmup-epochs", type=int, default=0)
     parser.add_argument("--negative-weight-start-scale", type=float, default=1.0)
+    parser.add_argument("--semantic-negative-k", type=int, default=4)
+    parser.add_argument("--semantic-negative-bandwidth", type=float, default=0.5)
+    parser.add_argument("--semantic-negative-max-overshoot", type=float, default=0.0)
+    parser.add_argument("--semantic-negative-mix", type=float, default=0.5)
+    parser.add_argument("--semantic-negative-temperature", type=float, default=0.2)
+    parser.add_argument("--semantic-logit-margin", type=float, default=0.2)
+    parser.add_argument("--semantic-negative-std-scale", type=float, default=1.0)
+    parser.add_argument("--semantic-negative-min-gap", type=float, default=0.0)
+    parser.add_argument("--semantic-bridge-alpha", type=float, default=0.75)
+    parser.add_argument("--semantic-positive-quantile", type=float, default=0.25)
+    parser.add_argument("--disagreement-weight", type=float, default=0.1)
+    parser.add_argument("--disagreement-candidates", type=int, default=8)
+    parser.add_argument("--disagreement-min-strength", type=float, default=0.05)
+    parser.add_argument("--disagreement-max-strength", type=float, default=0.35)
+    parser.add_argument("--disagreement-metric-tau", type=float, default=0.5)
+    parser.add_argument("--node-add-hard-negative-weight", type=float, default=0.05)
+    parser.add_argument(
+        "--cross-class-node-add-hard-negative-weight", type=float, default=0.05
+    )
+    parser.add_argument(
+        "--cross-class-node-add-min-target-wl-similarity", type=float, default=0.4
+    )
+    parser.add_argument(
+        "--cross-class-node-add-min-wl-advantage", type=float, default=0.0
+    )
+    parser.add_argument("--node-add-candidates", type=int, default=4)
+    parser.add_argument("--node-add-edge-ratio", type=float, default=0.1)
+    parser.add_argument("--node-add-class-label-bias", type=float, default=0.8)
+    parser.add_argument("--node-add-informative-threshold", type=float, default=0.05)
+    parser.add_argument("--node-add-wl-iterations", type=int, default=3)
+    parser.add_argument("--node-add-wl2-iterations", type=int, default=1)
+    parser.add_argument("--node-add-max-wl-candidates-per-anchor", type=int, default=0)
+    parser.add_argument("--node-add-max-wl-anchors-per-batch", type=int, default=0)
+    parser.add_argument("--node-add-min-embedding-similarity", type=float, default=0.5)
+    parser.add_argument("--node-add-min-wl-dissimilarity", type=float, default=0.2)
+    parser.add_argument("--node-add-negative-margin", type=float, default=0.2)
+    parser.add_argument("--node-add-temperature", type=float, default=0.1)
+    parser.add_argument(
+        "--node-add-validation-gradient-alignment",
+        action="store_true",
+        help="Filter structurally selected node-addition negatives by validation-gradient cosine.",
+    )
+    parser.add_argument("--node-add-validation-gradient-threshold", type=float, default=0.0)
+    parser.add_argument(
+        "--node-add-validation-gradient-scope",
+        choices=["encoder", "last_encoder"],
+        default="encoder",
+    )
+    parser.add_argument(
+        "--early-stopping-patience",
+        type=int,
+        default=0,
+        help="Stop after this many epochs without validation-accuracy improvement; 0 disables it.",
+    )
+    parser.add_argument("--early-stopping-min-epochs", type=int, default=0)
+    parser.add_argument("--early-stopping-min-delta", type=float, default=0.0)
+    parser.add_argument("--save-learning-curves", action="store_true")
     parser.add_argument("--affinity-hidden-dim", type=int, default=32)
     parser.add_argument("--affinity-dropout", type=float, default=0.1)
     parser.add_argument("--affinity-supervision-weight", type=float, default=0.1)
@@ -1330,16 +1787,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--cuda-devices", nargs="*", default=[])
     parser.add_argument("--no-cuda", action="store_true")
     parser.add_argument("--worker", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     args.datasets = [dataset.upper() for dataset in args.datasets]
     args.models = [item.lower() for item in args.models]
     args.fusions = [item.lower() for item in args.fusions]
     args.negative_schemes = [item.lower() for item in args.negative_schemes]
     if not args.run_name:
         args.run_name = time.strftime("context_aware_gnn_search_%Y%m%d_%H%M%S")
-    unknown_fusions = sorted(set(args.fusions) - set(DEFAULT_FUSIONS) - {"ca_fused_learned"})
+    unknown_fusions = sorted(set(args.fusions) - set(DEFAULT_FUSIONS) - set(EXPERIMENTAL_FUSIONS))
     if unknown_fusions:
-        raise ValueError(f"unknown fusions: {unknown_fusions}; available={DEFAULT_FUSIONS + ['ca_fused_learned']}")
+        raise ValueError(f"unknown fusions: {unknown_fusions}; available={DEFAULT_FUSIONS + EXPERIMENTAL_FUSIONS}")
     return args
 
 

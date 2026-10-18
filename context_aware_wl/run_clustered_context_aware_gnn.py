@@ -373,7 +373,12 @@ def run_dataset(dataset_name: str, args, out_dir: Path) -> tuple[list[dict], lis
     rows = []
     failures = []
     affinity_mode = "learned" if best.fusion in {"ca_learned", "ca_fused_learned"} else "fixed"
-    train_args = make_train_args(args, affinity_mode=affinity_mode, node_label_mask_name=mask_name(config.mask))
+    train_args = make_train_args(
+        args,
+        affinity_mode=affinity_mode,
+        node_label_mask_name=mask_name(config.mask),
+        learn_order_scalars=best.fusion == "ca_sep",
+    )
     for scheme, kernels in kernel_map.items():
         try:
             scheme_dir = dataset_dir / scheme

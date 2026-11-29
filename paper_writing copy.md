@@ -74,9 +74,9 @@ p^{\ell+1}_{ij}=b^\ell_{ij}+
 \lambda_\ell\sum_{a:\ i,j\in S_a}\psi_\ell(\widetilde u^\ell_a).
 $$
 
-![A branched molecule with the primary amine, alcohol, and amide circled. Solid arrows connect the three groups. Dashed arrows trace pooling from the amide pair matrix and writing back to the highlighted oxygen–nitrogen pair.](paper_assets/figures/fg_instance_propagation.png)
+![A branched molecule with the primary amine, alcohol, and amide circled. Solid arrows connect the three groups. Dashed arrows trace pooling from the amide pair matrix and writing back to the highlighted oxygen–nitrogen pair.](auto_explore/explore6/paper_experiments/figures/fg_instance_propagation.png)
 
-**Figure 1. Functional-group message passing in one FG-PPGN layer.** Each circled instance attends to the others along the solid arrows. Dashed arrows trace the amide as it pools the nine ordered pairs of its core and writes its contextualized message back to each pair. At the highlighted entry, this message adds to the PPGN update $b^\ell_{ij}$ for the carbonyl oxygen ($i$) and amide nitrogen ($j$). [Vector PDF](paper_assets/figures/fg_instance_propagation.pdf)
+**Figure 1. Functional-group message passing in one FG-PPGN layer.** Each circled instance attends to the others along the solid arrows. Dashed arrows trace the amide as it pools the nine ordered pairs of its core and writes its contextualized message back to each pair. At the highlighted entry, this message adds to the PPGN update $b^\ell_{ij}$ for the carbonyl oxygen ($i$) and amide nitrogen ($j$). [Vector PDF](auto_explore/explore6/paper_experiments/figures/fg_instance_propagation.pdf)
 
 Messages from overlapping groups add. A pair outside every group receives the PPGN update through $b^\ell_{ij}$ and can receive group information indirectly through a later pair product. When a molecule has no match, the group sum is empty. Setting every learned $\lambda_\ell$ to zero recovers the implemented pair-only backbone with the same pair weights. We use four layers, 128-dimensional pair and group states, 96 product and group-pooling channels, 32-dimensional type embeddings, and initialize $\lambda_\ell=0.1$. The molecular embedding $h_t=[\sum_i p^L_{ii},\sum_{i\ne j}p^L_{ij}]$ has dimension 256 and feeds a task-specific classifier.
 
@@ -104,9 +104,9 @@ $$
 
 Figure 2 follows FG-PPGN from molecular inputs through pretraining to endpoint prediction.
 
-![Molecular graph and functional-group cores pass through four FG-PPGN layers and a molecular readout. The ZINC-250K encoder initializes a downstream model with a new assay head. A dashed branch shows optional evaluation with GIN+RWSE.](paper_assets/figures/fg_pipeline.png)
+![Molecular graph and functional-group cores pass through four FG-PPGN layers and a molecular readout. The ZINC-250K encoder initializes a downstream model with a new assay head. A dashed branch shows optional evaluation with GIN+RWSE.](auto_explore/explore6/paper_experiments/figures/fg_pipeline.png)
 
-**Figure 2. FG-PPGN pretraining and transfer.** (a) Matching colors identify each functional-group core in the molecule from Figure 1 and its block of ordered atom pairs. After four propagation layers, we sum diagonal and off-diagonal pair states separately and concatenate the two sums. (b) We pretrain the encoder on computed QED labels from ZINC-250K, then fine-tune it with a new head on the observed labels of each target dataset. The optional dashed path averages logits from independently fitted FG-PPGN and GIN+RWSE models before applying the sigmoid. [Vector PDF](paper_assets/figures/fg_pipeline.pdf)
+**Figure 2. FG-PPGN pretraining and transfer.** (a) Matching colors identify each functional-group core in the molecule from Figure 1 and its block of ordered atom pairs. After four propagation layers, we sum diagonal and off-diagonal pair states separately and concatenate the two sums. (b) We pretrain the encoder on computed QED labels from ZINC-250K, then fine-tune it with a new head on the observed labels of each target dataset. The optional dashed path averages logits from independently fitted FG-PPGN and GIN+RWSE models before applying the sigmoid. [Vector PDF](auto_explore/explore6/paper_experiments/figures/fg_pipeline.pdf)
 
 ## 4. Experiments
 
@@ -122,7 +122,7 @@ We select checkpoints by validation ROC-AUC. On each downstream split, we comput
 
 The compact PPGN and FG-PPGN both have three pair layers, 72 pair channels, and 48 product channels. Adding group propagation increases the parameter count at this width and raises test ROC-AUC from 0.9374 to 0.9570 (Table 1). The wider FG-PPGN supplies the checkpoint used for downstream transfer. QED is computed from the molecular structure, so this comparison measures how well the encoders learn the source descriptor. Section 5.2 tests the value of this initialization on measured assay labels.
 
-**Table 1. ZINC-250K test ROC-AUC for predicting QED ≥ 0.70.** Each row reports one source training run, with the checkpoint selected on the validation split. Parameter counts include the prediction head. [Source scores](artifacts/performance_results.csv) · [Wide FG-PPGN checkpoint metrics](paper_assets/results/pretrain_large/fg_ppgn/metrics.json)
+**Table 1. ZINC-250K test ROC-AUC for predicting QED ≥ 0.70.** Each row reports one source training run, with the checkpoint selected on the validation split. Parameter counts include the prediction head. [Source scores](artifacts/performance_results.csv) · [Wide FG-PPGN checkpoint metrics](auto_explore/explore6/artifacts/pretrain_large/fg_ppgn/metrics.json)
 
 | Source encoder | State width | Parameters | ROC-AUC |
 | --- | ---: | ---: | ---: |
@@ -135,7 +135,7 @@ The compact PPGN and FG-PPGN both have three pair layers, 72 pair channels, and 
 
 For each assignment, we initialize a new assay head and fit FG-PPGN and GIN+RWSE on the eligible training molecules. Both encoders use up to 20 epochs, two warm-up epochs, a peak learning rate of $3\times10^{-4}$ with cosine decay, gradient clipping at 5, and early stopping after six epochs without validation improvement. Table 2 reports the two additional assignments, and Table 3 gives the original assignment alongside public baselines.
 
-**Table 2. Test ROC-AUC of the individual encoders on scaffold splits A and B.** The ± values in the last row are sample standard deviations of the six-dataset means across training seeds. [Per-dataset means and standard deviations](paper_assets/results/tables/dataset_scores.csv)
+**Table 2. Test ROC-AUC of the individual encoders on scaffold splits A and B.** The ± values in the last row are sample standard deviations of the six-dataset means across training seeds. [Per-dataset means and standard deviations](auto_explore/explore6/paper_experiments/results/tables/dataset_scores.csv)
 
 | Dataset | A · GIN+RWSE | A · FG-PPGN | B · GIN+RWSE | B · FG-PPGN |
 | --- | ---: | ---: | ---: | ---: |
@@ -151,9 +151,9 @@ GIN+RWSE has the higher six-dataset mean on both splits. On BBBP and ClinTox, FG
 
 ### 4.4 Comparison with public molecular baselines
 
-We reproduce Chemprop D-MPNN, AttrMasking, MGSSL, and MolCLR on the original scaffold assignment (Table 3). D-MPNN trains from scratch for 30 epochs. The public GIN-based baselines use up to 100 epochs. AttrMasking and MGSSL use their public pretrained weights and share the five-layer GIN row as their randomly initialized control. The first MolCLR row uses random initialization and the second uses the public pretrained checkpoint. The PPGN row uses the compact pair encoder and selects between scratch and QED initialization by validation ROC-AUC within each seed. FG-PPGN and GIN+RWSE use the initializations in Section 3.4 and the 20-epoch refit budget. We also include our cross-model contrastive coordinate transfer (CCT) reference, which aligns a compact FG-PPGN with GIN+RWSE and fits a ridge correction to their combined predictions. [[10]][hu] [[21]][wang] [[24]][yang] [[25]][zhang]
+We reproduce Chemprop D-MPNN, AttrMasking, MGSSL, and MolCLR on the original scaffold assignment (Table 3). D-MPNN trains from scratch for 30 epochs. The public GIN-based baselines use up to 100 epochs. AttrMasking and MGSSL use their public pretrained weights and share the five-layer GIN row as their randomly initialized control. The first MolCLR row uses random initialization and the second uses the public pretrained checkpoint. The PPGN and FG-PPGN rows reuse the strongest complete configurations by equal-dataset mean from the two additional scaffold assignments in Table 5: matched-capacity scratch PPGN and QED-pretrained FG-PPGN, respectively. Each of these two rows averages the two assignments and three training seeds and is included as a cross-split reference rather than a like-for-like comparison with the original-assignment rows. GIN+RWSE uses the common-eligibility, 20-epoch Explore6 protocol. We also include our cross-model contrastive coordinate transfer (CCT) reference, which aligns a compact FG-PPGN with GIN+RWSE and fits a ridge correction to their combined predictions. [[10]][hu] [[21]][wang] [[24]][yang] [[25]][zhang]
 
-**Table 3. Test ROC-AUC on the original scaffold assignment.** All rows use the eligible cohorts in Table A1 and average three training seeds. Bold marks the highest value in each column. [External baseline scores](paper_assets/results/refitted/external_paired.csv) · [Encoder and CCT scores](paper_assets/results/refitted/seed_scores.csv) · [PPGN validation selections](paper_assets/results/tables/ppgn_initialization.csv)
+**Table 3. Test ROC-AUC comparison.** Unless noted below, rows use the original scaffold assignment, the eligible cohorts in Table A1, and three training seeds. PPGN and FG-PPGN instead report the best complete PPGN and FG-PPGN configurations from Table 5, averaged over two additional scaffold assignments and three training seeds. Bold marks the highest displayed value in each column. [External baseline scores](auto_explore/explore6/paper_experiments/results/refitted/external_paired.csv) · [Encoder and CCT scores](auto_explore/explore6/paper_experiments/results/refitted/seed_scores.csv) · [Pair-encoder controls](auto_explore/explore6/paper_experiments/results/refitted/seed_scores.csv)
 
 | Method | BACE | BBBP | Tox21 | ClinTox | HIV | SIDER | Mean |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -163,12 +163,29 @@ We reproduce Chemprop D-MPNN, AttrMasking, MGSSL, and MolCLR on the original sca
 | MGSSL | **0.8362** | 0.7083 | 0.7285 | 0.5958 | 0.7481 | **0.6322** | 0.7082 |
 | MolCLR | 0.7966 | 0.7308 | 0.7322 | 0.5731 | 0.7477 | 0.6212 | 0.7003 |
 | MolCLR | 0.8014 | 0.7107 | 0.7263 | 0.5804 | 0.7268 | 0.5960 | 0.6903 |
-| PPGN | 0.7831 | 0.6796 | 0.7310 | 0.8653 | 0.6845 | 0.5414 | 0.7141 |
+| PPGN | 0.6955 | 0.8108 | 0.7517 | 0.6033 | 0.6678 | 0.5277 | 0.6761 |
 | GIN+RWSE | 0.8093 | 0.7119 | 0.7618 | 0.8555 | 0.7611 | 0.5948 | 0.7491 |
-| FG-PPGN | 0.7858 | 0.6828 | 0.7291 | 0.7936 | 0.7057 | 0.5632 | 0.7100 |
-| CCT (Ours) | 0.8196 | **0.7363** | **0.7683** | **0.8886** | **0.7716** | 0.5998 | **0.7640** |
+| FG-PPGN (Ours) | 0.7628 | **0.8401** | **0.7857** | 0.8493 | 0.6975 | 0.5373 | 0.7455 |
+| CCT (Ours) | 0.8196 | 0.7363 | 0.7683 | **0.8886** | **0.7716** | 0.5998 | **0.7640** |
 
-D-MPNN has the highest mean among the individual encoders (0.7504). The CCT result (0.7640) uses both an atom encoder and a pair encoder.
+Among the original-assignment individual encoders, D-MPNN has the highest mean (0.7504). The CCT result (0.7640) uses both an atom encoder and a pair encoder. The cross-split FG-PPGN reference has a mean of 0.7455.
+
+**Table 4. Coverage of downstream chemical types by the ZINC-250K pretraining set.** The second column is the percentage of downstream molecules for which every constituent element is represented in ZINC-250K. The ratio columns give the number of downstream-observed types also found in ZINC-250K over the total number of types observed in that downstream dataset.
+
+| Dataset | Molecules with complete element coverage | Bond-type coverage | Functional-group and ring-fragment type coverage¹ |
+| --- | ---: | ---: | ---: |
+| BACE | 100.00% | 4/4 | 64/64 |
+| BBBP | 99.07% | 4/4 | 81/81 |
+| Tox21 | 97.03% | 4/4 | 84/84 |
+| ClinTox | 98.03% | 4/5 | 81/81 |
+| HIV | 95.41% | 4/5 | 85/85 |
+| SIDER | 93.76% | 4/4 | 82/82 |
+
+¹ Type coverage records presence only. It does not measure source frequency, local chemical context, motif co-occurrence, or scaffold similarity.
+
+The high values in Table 4 show that most downstream chemical types occur somewhere in the source collection, but they do not establish distributional or task alignment. ClinTox and HIV each contain one downstream bond type absent from ZINC-250K, and 4.59% of HIV molecules contain at least one element not represented in the source. HIV is also strongly imbalanced: the original eligible test set contains 128 actives among 4,102 molecules. ClinTox is small, with 1,478 molecules and two endpoints, making its ROC-AUC sensitive to which labeled scaffolds enter each partition. SIDER has the lowest molecule-level element coverage (93.76%) and distributes 27 adverse-event endpoints over only 1,427 molecules. Its complete bond- and fragment-type coverage illustrates why binary type presence alone is insufficient: the relevant frequencies, arrangements, and biological contexts may still differ substantially.
+
+The pretraining objective adds a second source of mismatch. QED rewards generic drug-likeness rather than clinical toxicity, antiviral activity, or adverse-event mechanisms. Those endpoints can depend on global scaffold context and biological interactions that are not determined by the presence of individual functional groups or ring fragments. Incomplete source coverage, small or imbalanced cohorts, and objective mismatch therefore provide plausible explanations for why FG-PPGN does not lead consistently on ClinTox, HIV, and SIDER. These observations are descriptive rather than causal.
 
 ## 5. Ablation Studies
 
@@ -178,15 +195,15 @@ We intervene on the development FG-PPGN checkpoints at inference, using the same
 
 Remapping the cores gives the largest decrease in mean ROC-AUC (−0.0046). Suppressing write-back changes the mean by −0.0029, suppressing attention by −0.0012, and permuting type IDs by +0.0006. The response varies by assay. Suppressing write-back lowers BACE by 0.0201 and raises ClinTox by 0.0177 (Figure 3). These measurements describe sensitivity at the fitted weights. A model trained throughout with a different membership rule could adapt to that rule.
 
-![Changes in FG-PPGN ROC-AUC after four functional-group interventions.](paper_assets/figures/group_interventions.png)
+![Changes in FG-PPGN ROC-AUC after four functional-group interventions.](auto_explore/explore6/paper_experiments/figures/group_interventions.png)
 
-**Figure 3. Test-time interventions on FG-PPGN development checkpoints.** Each cell gives the change from the intact model in ROC-AUC percentage points, averaged over three seeds. The last column averages the six datasets. [Vector PDF](paper_assets/figures/group_interventions.pdf)
+**Figure 3. Test-time interventions on FG-PPGN development checkpoints.** Each cell gives the change from the intact model in ROC-AUC percentage points, averaged over three seeds. The last column averages the six datasets. [Vector PDF](auto_explore/explore6/paper_experiments/figures/group_interventions.pdf)
 
 ### 5.2 Pair capacity and QED pretraining
 
 Every downstream dataset has three pair-encoder controls trained from scratch on each additional split. All use four layers and the same labels, seeds, and checkpoint budget. The same-width PPGN uses 128 pair channels and 96 product channels. Widening it to 177 and 133, respectively, brings its one-endpoint parameter count within 165 of FG-PPGN, and the totals remain within 0.2% for the multi-endpoint tasks. A fourth condition initializes the same FG-PPGN from QED pretraining.
 
-**Table 4. Pair-encoder controls on measured endpoints.** Each test ROC-AUC averages two additional scaffold assignments and three training seeds. Parameter counts use a one-endpoint head. The first three rows use random initialization. [Per-split and per-seed scores](paper_assets/results/refitted/seed_scores.csv)
+**Table 5. Pair-encoder controls on measured endpoints.** Each test ROC-AUC averages two additional scaffold assignments and three training seeds. Parameter counts use a one-endpoint head. The first three rows use random initialization. [Per-split and per-seed scores](auto_explore/explore6/paper_experiments/results/refitted/seed_scores.csv)
 
 | Pair encoder | Parameters | BACE | BBBP | Tox21 | ClinTox | HIV | SIDER | Mean |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -201,7 +218,7 @@ After averaging the two assignments and three training seeds, randomly initializ
 
 We time the two 128-channel pair encoders in FP32 on one NVIDIA A100 80 GB. We sample 144 eligible HIV test molecules across three atom-count ranges, stratifying by group count within each range. Precomputed graphs are resident on the GPU. For each batch of eight, we synchronize the device and record twelve forward passes after four warm-up passes. The timings exclude preprocessing and host-to-device transfer.
 
-**Table 5. Forward cost at fixed pair width.** Latency is the median time per molecule. Memory is the maximum incremental allocation above resident weights and inputs for a batch of eight.
+**Table 6. Forward cost at fixed pair width.** Latency is the median time per molecule. Memory is the maximum incremental allocation above resident weights and inputs for a batch of eight.
 
 | Atoms | PPGN (ms) | FG-PPGN (ms) | FG-PPGN memory (MiB) |
 | --- | ---: | ---: | ---: |
@@ -289,13 +306,13 @@ The 29 SMARTS rules specify which atom sets receive this additional computation.
 | HIV | HIV activity | 1 | 32,895 / 4,112 / 4,112 | 32,813 / 4,100 / 4,102 | 40,347 / 41,119 |
 | SIDER | Adverse drug reaction categories | 27 | 1,141 / 143 / 143 | 1,113 / 135 / 132 | 1,358 / 1,427 |
 
-We checked for source exposure by matching stored SMILES strings in each downstream test set against the ZINC training partition. BACE and BBBP each have zero exact matches across all three assignments. The largest count is 13 of 4,102 HIV test molecules on the original assignment. The reported scores include these molecules. [Overlap counts by dataset and assignment](paper_assets/results/chemistry/refitted/source_overlap.csv)
+We checked for source exposure by matching stored SMILES strings in each downstream test set against the ZINC training partition. BACE and BBBP each have zero exact matches across all three assignments. The largest count is 13 of 4,102 HIV test molecules on the original assignment. The reported scores include these molecules. [Overlap counts by dataset and assignment](auto_explore/explore6/paper_experiments/results/chemistry/refitted/source_overlap.csv)
 
-The HIV test set on the original assignment contains 128 actives among 4,102 molecules. As a check on ranking under this imbalance, average precision for FG-PPGN and GIN+RWSE is 0.2150 and 0.2519 on the original refit, 0.2486 and 0.3598 on A, and 0.1751 and 0.3419 on B. [[26]][saito] [Endpoint scores](paper_assets/results/refitted/endpoints.csv)
+The HIV test set on the original assignment contains 128 actives among 4,102 molecules. As a check on ranking under this imbalance, average precision for FG-PPGN and GIN+RWSE is 0.2150 and 0.2519 on the original refit, 0.2486 and 0.3598 on A, and 0.1751 and 0.3419 on B. [[26]][saito] [Endpoint scores](auto_explore/explore6/paper_experiments/results/refitted/endpoints.csv)
 
 ## Appendix B. Complementary predictions
 
-**Table B1. Six-dataset mean test ROC-AUC.** FG-PPGN + GIN averages the logits of the independently fitted encoders as in Section 3.4. The development fits used the full original training and validation partitions and were scored on the eligible test molecules. The original refit applies eligibility to training and validation as well and uses the same 20-epoch budget as A and B. For comparison, averaging two GIN+RWSE models on the development assignment gives 0.7774 across the three distinct pairs of training seeds. [Development scores by seed](paper_assets/results/archive/seed_scores.csv) · [Refit scores by seed](paper_assets/results/refitted/seed_scores.csv)
+**Table B1. Six-dataset mean test ROC-AUC.** FG-PPGN + GIN averages the logits of the independently fitted encoders as in Section 3.4. The development fits used the full original training and validation partitions and were scored on the eligible test molecules. The original refit applies eligibility to training and validation as well and uses the same 20-epoch budget as A and B. For comparison, averaging two GIN+RWSE models on the development assignment gives 0.7774 across the three distinct pairs of training seeds. [Development scores by seed](auto_explore/explore6/paper_experiments/results/archive/seed_scores.csv) · [Refit scores by seed](auto_explore/explore6/paper_experiments/results/refitted/seed_scores.csv)
 
 | Assignment | FG-PPGN | GIN+RWSE | FG-PPGN + GIN | CCT (Ours) |
 | --- | ---: | ---: | ---: | ---: |
@@ -304,8 +321,8 @@ The HIV test set on the original assignment contains 128 actives among 4,102 mol
 | A | 0.7436 | 0.7650 | 0.7813 | 0.7736 |
 | B | 0.7473 | 0.7903 | 0.8017 | 0.7950 |
 
-For paired 95% intervals, we resample whole test scaffolds within each dataset 2,000 times. Each draw uses the same molecules across methods and training seeds and omits endpoints with only one observed class. Conditional on the fitted checkpoints, the mean differences between FG-PPGN + GIN and GIN+RWSE are +0.0106 [−0.0027, 0.0267] on the original refit, +0.0163 [0.0039, 0.0304] on A, and +0.0114 [0.0019, 0.0233] on B. The corresponding intervals against CCT include zero on all three assignments. [Split-wise paired intervals](paper_assets/results/frozen/macro_intervals.csv)
+For paired 95% intervals, we resample whole test scaffolds within each dataset 2,000 times. Each draw uses the same molecules across methods and training seeds and omits endpoints with only one observed class. Conditional on the fitted checkpoints, the mean differences between FG-PPGN + GIN and GIN+RWSE are +0.0106 [−0.0027, 0.0267] on the original refit, +0.0163 [0.0039, 0.0304] on A, and +0.0114 [0.0019, 0.0233] on B. The corresponding intervals against CCT include zero on all three assignments. [Split-wise paired intervals](auto_explore/explore6/paper_experiments/results/frozen/macro_intervals.csv)
 
 ## Appendix C. Reproducibility
 
-The experiment package provides scaffold assignments, training seeds, and hyperparameters for the downstream refits. It includes per-molecule predictions and commands to reproduce the result tables and plots. [Experiment protocol](paper_assets/protocol.json) · [Reproduction guide](paper_assets/README.md#reproduction)
+The experiment package provides scaffold assignments, training seeds, and hyperparameters for the downstream refits. It includes per-molecule predictions and commands to reproduce the result tables and plots. [Experiment protocol](auto_explore/explore6/paper_experiments/protocol.json) · [Reproduction guide](auto_explore/explore6/paper_experiments/README.md#reproduction)

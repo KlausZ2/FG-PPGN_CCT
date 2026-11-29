@@ -133,12 +133,12 @@ p^{\ell+1}_{ij}
   \label{eq:group-writeback}
 \end{align}
 
-\begin{figure}[t]
+\begin{figure*}[t]
   \centering
   \includegraphics[width=0.94\linewidth]{fg_instance_propagation.pdf}
   \caption{\textbf{Functional-group message passing in one FG-PPGN layer.} Each circled instance attends to the others along the solid arrows. Dashed arrows trace the amide as it pools the nine ordered pairs of its core and writes its contextualized message back to each pair. At the highlighted entry, this message adds to the PPGN update $b^\ell_{ij}$ for the carbonyl oxygen ($i$) and amide nitrogen ($j$).}
   \label{fig:fg-propagation}
-\end{figure}
+\end{figure*}
 
 Messages from overlapping groups add. A pair outside every group receives the PPGN update through $b^\ell_{ij}$ and can receive group information indirectly through a later pair product. When a molecule has no match, the group sum is empty. Setting every learned $\lambda_\ell$ to zero recovers the implemented pair-only backbone with the same pair weights. We use four layers, 128-dimensional pair and group states, 96 product and group-pooling channels, 32-dimensional type embeddings, and initialize $\lambda_\ell=0.1$. The molecular embedding
 \begin{equation}
@@ -174,12 +174,12 @@ GIN+RWSE provides the atom-level reference with random-walk inputs. It starts fr
 \end{equation}
 \Cref{fig:pipeline} follows FG-PPGN from molecular inputs through pretraining to endpoint prediction.
 
-\begin{figure}[t]
+\begin{figure*}[t]
   \centering
   \includegraphics[width=0.98\linewidth]{fg_pipeline.pdf}
   \caption{\textbf{FG-PPGN pretraining and transfer.} (a) Matching colors identify each functional-group core in the molecule from \Cref{fig:fg-propagation} and its block of ordered atom pairs. After four propagation layers, we sum diagonal and off-diagonal pair states separately and concatenate the two sums. (b) We pretrain the encoder on computed QED labels from ZINC-250K, then fine-tune it with a new head on the observed labels of each target dataset. The optional dashed path averages logits from independently fitted FG-PPGN and GIN+RWSE models before applying the sigmoid.}
   \label{fig:pipeline}
-\end{figure}
+\end{figure*}
 
 \section{Experiments}
 \label{sec:experiments}
@@ -313,12 +313,12 @@ We intervene on the development FG-PPGN checkpoints at inference, using the same
 
 Remapping the cores gives the largest decrease in mean ROC-AUC ($-0.0046$). Suppressing write-back changes the mean by $-0.0029$, suppressing attention by $-0.0012$, and permuting type IDs by $+0.0006$. The response varies by assay. Suppressing write-back lowers BACE by 0.0201 and raises ClinTox by 0.0177 (\Cref{fig:interventions}). These measurements describe sensitivity at the fitted weights. A model trained throughout with a different membership rule could adapt to that rule.
 
-\begin{figure}[t]
+\begin{figure*}[t]
   \centering
   \includegraphics[width=0.92\linewidth]{group_interventions.pdf}
   \caption{\textbf{Test-time interventions on FG-PPGN development checkpoints.} Each cell gives the change from the intact model in ROC-AUC percentage points, averaged over three seeds. The last column averages the six datasets.}
   \label{fig:interventions}
-\end{figure}
+\end{figure*}
 
 \subsection{Pair capacity and QED pretraining}
 \label{sec:capacity}

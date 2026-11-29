@@ -1,0 +1,18 @@
+{
+  "method": "original DeepChem scaffold partition",
+  "split_seed": 0,
+  "dataset": "sider",
+  "hash": "69af125457990e2eef54d632f86d3f84dc14f8fe6123228562144a2b08d4c356",
+  "eligible": 1380,
+  "counts": {
+    "train": 1113,
+    "valid": 135,
+    "test": 132
+  },
+  "scaffold_counts": [
+    514,
+    135,
+    132
+  ],
+  "scaffold_overlap": 0
+}

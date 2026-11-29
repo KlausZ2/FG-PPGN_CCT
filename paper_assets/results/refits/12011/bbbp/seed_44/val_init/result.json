@@ -1,0 +1,11 @@
+{
+  "dataset": "bbbp",
+  "split": 12011,
+  "seed": 44,
+  "fixed": "pretrained",
+  "alternative": "scratch",
+  "fixed_validation": 0.9449637919684002,
+  "alternative_validation": 0.9075049374588544,
+  "selected": "pretrained",
+  "test_auc": 0.8363382250174703
+}

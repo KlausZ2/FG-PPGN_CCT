@@ -1,0 +1,43 @@
+{
+  "dataset": "tox21",
+  "model": "dmpnn",
+  "seed": 43,
+  "test_roc_auc": 0.7287517545379232,
+  "test_per_task_roc_auc": [
+    0.7539270072992701,
+    0.7090350877192982,
+    0.8369791559284993,
+    0.7322394518571943,
+    0.6725320608410379,
+    0.6450975924660135,
+    0.6418082824616399,
+    0.7122271667726212,
+    0.7327755905511811,
+    0.76822695035461,
+    0.8020002500312539,
+    0.7381724581724581
+  ],
+  "split_counts": {
+    "train": 6258,
+    "valid": 779,
+    "test": 778
+  },
+  "max_atoms": 100,
+  "initialization": {
+    "pretrained": false,
+    "mode": "scratch",
+    "implementation": "official Chemprop v1.7.0",
+    "official_commit": "97c03cb658be4081bbc4e8655e6670eff80d26a4"
+  },
+  "selection_rule": "best validation ROC-AUC checkpoint; test evaluated once",
+  "training_seconds": 281.4181821346283,
+  "args": {
+    "dataset": "tox21",
+    "seed": 43,
+    "gpu": 3,
+    "epochs": 30,
+    "batch_size": 64,
+    "workers": 2,
+    "force": false
+  }
+}

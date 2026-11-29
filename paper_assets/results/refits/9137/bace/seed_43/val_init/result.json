@@ -1,0 +1,11 @@
+{
+  "dataset": "bace",
+  "split": 9137,
+  "seed": 43,
+  "fixed": "pretrained",
+  "alternative": "scratch",
+  "fixed_validation": 0.902363184079602,
+  "alternative_validation": 0.8970326936744847,
+  "selected": "pretrained",
+  "test_auc": 0.8370370370370371
+}

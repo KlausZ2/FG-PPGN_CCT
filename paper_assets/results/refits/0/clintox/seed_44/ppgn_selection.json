@@ -1,0 +1,8 @@
+{
+  "selected": "ppgn_pretrained",
+  "validation_auc": {
+    "ppgn_scratch": 0.7352089756766016,
+    "ppgn_pretrained": 0.9222272182254196
+  },
+  "criterion": "validation ROC-AUC"
+}

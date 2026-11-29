@@ -1,0 +1,80 @@
+{
+  "objective": 5.994577131565232e-06,
+  "size_loss": 1.2760878765154052e-06,
+  "positive_rate_loss": 1.8873957020199308e-05,
+  "observed_label_loss": 0.0,
+  "invalid_binary_cells": [],
+  "splits": [
+    {
+      "count": 1174,
+      "labeled": [
+        1174,
+        1174
+      ],
+      "positive": [
+        1098,
+        90
+      ],
+      "positive_rate": [
+        0.9352640545144804,
+        0.07666098807495741
+      ]
+    },
+    {
+      "count": 147,
+      "labeled": [
+        147,
+        147
+      ],
+      "positive": [
+        138,
+        12
+      ],
+      "positive_rate": [
+        0.9387755102040817,
+        0.08163265306122448
+      ]
+    },
+    {
+      "count": 147,
+      "labeled": [
+        147,
+        147
+      ],
+      "positive": [
+        138,
+        10
+      ],
+      "positive_rate": [
+        0.9387755102040817,
+        0.06802721088435375
+      ]
+    }
+  ],
+  "selected_trial": 22,
+  "method": "randomized label-balanced scaffold group search",
+  "seed": 9137,
+  "trials": 24,
+  "fractions": [
+    0.8,
+    0.1,
+    0.1
+  ],
+  "scaffold_count": 776,
+  "scaffold_overlap_count": 0,
+  "split_seed": 9137,
+  "dataset": "clintox",
+  "hash": "1239021826829e20a6e414c288f991c4b81c1b5b3324348be693ae03bab77375",
+  "eligible": 1468,
+  "counts": {
+    "train": 1174,
+    "valid": 147,
+    "test": 147
+  },
+  "scaffold_counts": [
+    592,
+    84,
+    100
+  ],
+  "scaffold_overlap": 0
+}

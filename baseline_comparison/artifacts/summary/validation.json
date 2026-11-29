@@ -1,0 +1,64 @@
+{
+  "passed": true,
+  "audited_run_count": 108,
+  "expected_run_count": 108,
+  "checkpoint_files_required": false,
+  "explore2_row_count": 18,
+  "split_audit": {
+    "bace": {
+      "eligible": 1513,
+      "test_count": 152,
+      "scaffold_overlaps": {
+        "train_valid": 0,
+        "train_test": 0,
+        "valid_test": 0
+      }
+    },
+    "bbbp": {
+      "eligible": 2036,
+      "test_count": 203,
+      "scaffold_overlaps": {
+        "train_valid": 0,
+        "train_test": 0,
+        "valid_test": 0
+      }
+    },
+    "tox21": {
+      "eligible": 7815,
+      "test_count": 778,
+      "scaffold_overlaps": {
+        "train_valid": 0,
+        "train_test": 0,
+        "valid_test": 0
+      }
+    },
+    "clintox": {
+      "eligible": 1468,
+      "test_count": 147,
+      "scaffold_overlaps": {
+        "train_valid": 0,
+        "train_test": 0,
+        "valid_test": 0
+      }
+    },
+    "hiv": {
+      "eligible": 41015,
+      "test_count": 4102,
+      "scaffold_overlaps": {
+        "train_valid": 0,
+        "train_test": 0,
+        "valid_test": 0
+      }
+    },
+    "sider": {
+      "eligible": 1380,
+      "test_count": 132,
+      "scaffold_overlaps": {
+        "train_valid": 0,
+        "train_test": 0,
+        "valid_test": 0
+      }
+    }
+  },
+  "errors": []
+}

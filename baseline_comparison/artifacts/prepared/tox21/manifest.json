@@ -1,0 +1,33 @@
+{
+  "dataset": "tox21",
+  "num_original": 7823,
+  "num_eligible": 7815,
+  "num_removed": 8,
+  "removal_reasons_not_mutually_exclusive": {
+    "over_100_atoms": 8,
+    "unsupported_atom_or_chirality": 0,
+    "parse_or_alignment": 0
+  },
+  "split_counts": {
+    "train": 6258,
+    "valid": 779,
+    "test": 778
+  },
+  "max_atoms": 100,
+  "task_names": [
+    "NR-AR",
+    "NR-AR-LBD",
+    "NR-AhR",
+    "NR-Aromatase",
+    "NR-ER",
+    "NR-ER-LBD",
+    "NR-PPAR-gamma",
+    "SR-ARE",
+    "SR-ATAD5",
+    "SR-HSE",
+    "SR-MMP",
+    "SR-p53"
+  ],
+  "edge_direction_nonzero_count": 2456,
+  "source_records_sha256": "81cd78f33081f87075d38bce3a9f166eb93701bafbf92017a0dca3a3b5c1bf1e"
+}

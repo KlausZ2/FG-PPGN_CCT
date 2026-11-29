@@ -1,2 +1,0 @@
-dataset,total_runs,h1_min,h1_max,h2_min,h2_max,mask_size_min,mask_size_max,median_soft_wlcl_acc,mean_soft_wlcl_acc,best_h1,best_h2,best_mask,best_mask_size,best_soft_wlcl_acc,best_soft_wlcl_std
-MUTAG,1080,3,5,1,3,0,5,0.7665718349928876,0.7635598756651387,4,3,"[1, 2, 4]",3,0.835135135135135,0.04266097470037404

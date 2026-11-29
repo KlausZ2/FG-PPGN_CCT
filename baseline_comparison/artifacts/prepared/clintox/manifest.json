@@ -1,0 +1,23 @@
+{
+  "dataset": "clintox",
+  "num_original": 1478,
+  "num_eligible": 1468,
+  "num_removed": 10,
+  "removal_reasons_not_mutually_exclusive": {
+    "over_100_atoms": 9,
+    "unsupported_atom_or_chirality": 1,
+    "parse_or_alignment": 0
+  },
+  "split_counts": {
+    "train": 1175,
+    "valid": 146,
+    "test": 147
+  },
+  "max_atoms": 100,
+  "task_names": [
+    "FDA_APPROVED",
+    "CT_TOX"
+  ],
+  "edge_direction_nonzero_count": 1170,
+  "source_records_sha256": "2e8a5b80256b0e14985a5a01255663e1b4fd0f4dddd86ec11bd6c750d248f8af"
+}

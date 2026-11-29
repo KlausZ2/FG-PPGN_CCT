@@ -1,0 +1,11 @@
+{
+  "dataset": "sider",
+  "split": 9137,
+  "seed": 42,
+  "fixed": "scratch",
+  "alternative": "pretrained",
+  "fixed_validation": 0.5923399425867316,
+  "alternative_validation": 0.568395064894019,
+  "selected": "scratch",
+  "test_auc": 0.6130565996450684
+}

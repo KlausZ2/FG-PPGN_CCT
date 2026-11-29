@@ -1,0 +1,2202 @@
+{
+  "dataset": "sider",
+  "dataset_display_name": "SIDER",
+  "num_tasks": 27,
+  "task_names": [
+    "Hepatobiliary disorders",
+    "Metabolism and nutrition disorders",
+    "Product issues",
+    "Eye disorders",
+    "Investigations",
+    "Musculoskeletal and connective tissue disorders",
+    "Gastrointestinal disorders",
+    "Social circumstances",
+    "Immune system disorders",
+    "Reproductive system and breast disorders",
+    "Neoplasms benign, malignant and unspecified (incl cysts and polyps)",
+    "General disorders and administration site conditions",
+    "Endocrine disorders",
+    "Surgical and medical procedures",
+    "Vascular disorders",
+    "Blood and lymphatic system disorders",
+    "Skin and subcutaneous tissue disorders",
+    "Congenital, familial and genetic disorders",
+    "Infections and infestations",
+    "Respiratory, thoracic and mediastinal disorders",
+    "Psychiatric disorders",
+    "Renal and urinary disorders",
+    "Pregnancy, puerperium and perinatal conditions",
+    "Ear and labyrinth disorders",
+    "Cardiac disorders",
+    "Nervous system disorders",
+    "Injury, poisoning and procedural complications"
+  ],
+  "model": "fg_ppgn",
+  "initialization": "scratch",
+  "seed": 43,
+  "parameters": {
+    "total": 296838,
+    "trainable": 296838
+  },
+  "best_epoch": 8,
+  "selection_metric": "roc_auc",
+  "best_validation_metric": 0.5221813067035045,
+  "selected_threshold_from_validation": [
+    0.42999999999999994,
+    0.05,
+    0.5270731449127197,
+    0.4749999999999999,
+    0.05,
+    0.05,
+    0.05,
+    0.42107561230659485,
+    0.4699999999999999,
+    0.48499999999999993,
+    0.47828516364097595,
+    0.05,
+    0.5499999999999999,
+    0.5240293145179749,
+    0.05,
+    0.4549999999999999,
+    0.05,
+    0.4639299511909485,
+    0.05,
+    0.05,
+    0.05,
+    0.05,
+    0.4149999999999999,
+    0.4799999999999999,
+    0.05,
+    0.05,
+    0.05
+  ],
+  "total_training_seconds_this_invocation": 66.8915479183197,
+  "initialization_manifest": {
+    "mode": "scratch",
+    "pretrained_checkpoint": null,
+    "pretrained_checkpoint_sha256": null,
+    "source_epoch": null,
+    "loaded_backbone_tensor_count": 0,
+    "reinitialized_head_keys": [
+      "head.classifier.0.bias",
+      "head.classifier.0.weight",
+      "head.classifier.1.bias",
+      "head.classifier.1.weight",
+      "head.classifier.4.bias",
+      "head.classifier.4.weight"
+    ]
+  },
+  "validation": {
+    "n": 3861,
+    "num_molecules": 143,
+    "num_tasks": 27,
+    "valid_roc_auc_tasks": 27,
+    "positive_rate": 0.6125356125356125,
+    "threshold": [
+      0.42999999999999994,
+      0.05,
+      0.5270731449127197,
+      0.4749999999999999,
+      0.05,
+      0.05,
+      0.05,
+      0.42107561230659485,
+      0.4699999999999999,
+      0.48499999999999993,
+      0.47828516364097595,
+      0.05,
+      0.5499999999999999,
+      0.5240293145179749,
+      0.05,
+      0.4549999999999999,
+      0.05,
+      0.4639299511909485,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.4149999999999999,
+      0.4799999999999999,
+      0.05,
+      0.05,
+      0.05
+    ],
+    "roc_auc": 0.5225248514138654,
+    "pr_auc": 0.6272583341992033,
+    "accuracy": 0.6736596736596737,
+    "balanced_accuracy": 0.5340599078416074,
+    "precision": 0.6244873962981663,
+    "recall": 0.9744602578001321,
+    "specificity": 0.09365955788308249,
+    "f1": 0.7209396248592941,
+    "mcc": 0.08174748349261936,
+    "brier": 0.24390480111458304,
+    "log_loss": 0.6808171290478954,
+    "ece_15bin": 0.27707313339625633,
+    "confusion_matrix": [
+      [
+        260,
+        1236
+      ],
+      [
+        24,
+        2341
+      ]
+    ],
+    "tn": 260,
+    "fp": 1236,
+    "fn": 24,
+    "tp": 2341,
+    "task_metrics": [
+      {
+        "task_index": 0,
+        "task": "Hepatobiliary disorders",
+        "n": 143,
+        "positive_rate": 0.5804195804195804,
+        "threshold": 0.42999999999999994,
+        "roc_auc": 0.49367469879518067,
+        "pr_auc": 0.5918006344117615,
+        "accuracy": 0.6153846153846154,
+        "balanced_accuracy": 0.546285140562249,
+        "precision": 0.6044776119402985,
+        "recall": 0.9759036144578314,
+        "specificity": 0.11666666666666667,
+        "f1": 0.7465437788018432,
+        "mcc": 0.1881103104233175,
+        "brier": 0.24460256140504882,
+        "log_loss": 0.6822438082554708,
+        "ece_15bin": 0.07048067783975932,
+        "confusion_matrix": [
+          [
+            7,
+            53
+          ],
+          [
+            2,
+            81
+          ]
+        ],
+        "tn": 7,
+        "fp": 53,
+        "fn": 2,
+        "tp": 81
+      },
+      {
+        "task_index": 1,
+        "task": "Metabolism and nutrition disorders",
+        "n": 143,
+        "positive_rate": 0.7832167832167832,
+        "threshold": 0.05,
+        "roc_auc": 0.5148329493087558,
+        "pr_auc": 0.8081774588149158,
+        "accuracy": 0.7832167832167832,
+        "balanced_accuracy": 0.5,
+        "precision": 0.7832167832167832,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.8784313725490196,
+        "mcc": 0.0,
+        "brier": 0.24263009595174603,
+        "log_loss": 0.6783320821848164,
+        "ece_15bin": 0.27094071249028184,
+        "confusion_matrix": [
+          [
+            0,
+            31
+          ],
+          [
+            0,
+            112
+          ]
+        ],
+        "tn": 0,
+        "fp": 31,
+        "fn": 0,
+        "tp": 112
+      },
+      {
+        "task_index": 2,
+        "task": "Product issues",
+        "n": 143,
+        "positive_rate": 0.013986013986013986,
+        "threshold": 0.5270731449127197,
+        "roc_auc": 0.5567375886524822,
+        "pr_auc": 0.023088023088023088,
+        "accuracy": 0.5524475524475524,
+        "balanced_accuracy": 0.7730496453900709,
+        "precision": 0.030303030303030304,
+        "recall": 1.0,
+        "specificity": 0.5460992907801419,
+        "f1": 0.05882352941176471,
+        "mcc": 0.12864083083132663,
+        "brier": 0.27399289204287836,
+        "log_loss": 0.7412013598636316,
+        "ece_15bin": 0.5099720613106147,
+        "confusion_matrix": [
+          [
+            77,
+            64
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "tn": 77,
+        "fp": 64,
+        "fn": 0,
+        "tp": 2
+      },
+      {
+        "task_index": 3,
+        "task": "Eye disorders",
+        "n": 143,
+        "positive_rate": 0.7132867132867133,
+        "threshold": 0.4749999999999999,
+        "roc_auc": 0.6478957436633189,
+        "pr_auc": 0.788786621383291,
+        "accuracy": 0.7622377622377622,
+        "balanced_accuracy": 0.5926590148254424,
+        "precision": 0.753731343283582,
+        "recall": 0.9901960784313726,
+        "specificity": 0.1951219512195122,
+        "f1": 0.8559322033898303,
+        "mcc": 0.34509290812764676,
+        "brier": 0.23003012271554357,
+        "log_loss": 0.6530718050784731,
+        "ece_15bin": 0.21661689481535157,
+        "confusion_matrix": [
+          [
+            8,
+            33
+          ],
+          [
+            1,
+            101
+          ]
+        ],
+        "tn": 8,
+        "fp": 33,
+        "fn": 1,
+        "tp": 101
+      },
+      {
+        "task_index": 4,
+        "task": "Investigations",
+        "n": 143,
+        "positive_rate": 0.8251748251748252,
+        "threshold": 0.05,
+        "roc_auc": 0.5642372881355932,
+        "pr_auc": 0.8520267405430912,
+        "accuracy": 0.8251748251748252,
+        "balanced_accuracy": 0.5,
+        "precision": 0.8251748251748252,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.9042145593869731,
+        "mcc": 0.0,
+        "brier": 0.24992404005373717,
+        "log_loss": 0.6928628008949826,
+        "ece_15bin": 0.3243587944474253,
+        "confusion_matrix": [
+          [
+            0,
+            25
+          ],
+          [
+            0,
+            118
+          ]
+        ],
+        "tn": 0,
+        "fp": 25,
+        "fn": 0,
+        "tp": 118
+      },
+      {
+        "task_index": 5,
+        "task": "Musculoskeletal and connective tissue disorders",
+        "n": 143,
+        "positive_rate": 0.7342657342657343,
+        "threshold": 0.05,
+        "roc_auc": 0.5244360902255639,
+        "pr_auc": 0.7501413199411662,
+        "accuracy": 0.7342657342657343,
+        "balanced_accuracy": 0.5,
+        "precision": 0.7342657342657343,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.8467741935483871,
+        "mcc": 0.0,
+        "brier": 0.22368974670947095,
+        "log_loss": 0.6401797771968178,
+        "ece_15bin": 0.16873149896835113,
+        "confusion_matrix": [
+          [
+            0,
+            38
+          ],
+          [
+            0,
+            105
+          ]
+        ],
+        "tn": 0,
+        "fp": 38,
+        "fn": 0,
+        "tp": 105
+      },
+      {
+        "task_index": 6,
+        "task": "Gastrointestinal disorders",
+        "n": 143,
+        "positive_rate": 0.9440559440559441,
+        "threshold": 0.05,
+        "roc_auc": 0.5148148148148148,
+        "pr_auc": 0.9468962751499298,
+        "accuracy": 0.9440559440559441,
+        "balanced_accuracy": 0.5,
+        "precision": 0.9440559440559441,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.9712230215827338,
+        "mcc": 0.0,
+        "brier": 0.23347192773345818,
+        "log_loss": 0.6595847351547077,
+        "ece_15bin": 0.4244987941705265,
+        "confusion_matrix": [
+          [
+            0,
+            8
+          ],
+          [
+            0,
+            135
+          ]
+        ],
+        "tn": 0,
+        "fp": 8,
+        "fn": 0,
+        "tp": 135
+      },
+      {
+        "task_index": 7,
+        "task": "Social circumstances",
+        "n": 143,
+        "positive_rate": 0.21678321678321677,
+        "threshold": 0.42107561230659485,
+        "roc_auc": 0.5684043778801843,
+        "pr_auc": 0.23944526338391986,
+        "accuracy": 0.44755244755244755,
+        "balanced_accuracy": 0.6123271889400922,
+        "precision": 0.2692307692307692,
+        "recall": 0.9032258064516129,
+        "specificity": 0.32142857142857145,
+        "f1": 0.4148148148148148,
+        "mcc": 0.20785274830263498,
+        "brier": 0.21707304915282505,
+        "log_loss": 0.6267986456291987,
+        "ece_15bin": 0.2150814641605724,
+        "confusion_matrix": [
+          [
+            36,
+            76
+          ],
+          [
+            3,
+            28
+          ]
+        ],
+        "tn": 36,
+        "fp": 76,
+        "fn": 3,
+        "tp": 28
+      },
+      {
+        "task_index": 8,
+        "task": "Immune system disorders",
+        "n": 143,
+        "positive_rate": 0.7832167832167832,
+        "threshold": 0.4699999999999999,
+        "roc_auc": 0.5266417050691244,
+        "pr_auc": 0.8123172671767999,
+        "accuracy": 0.7902097902097902,
+        "balanced_accuracy": 0.5161290322580645,
+        "precision": 0.7887323943661971,
+        "recall": 1.0,
+        "specificity": 0.03225806451612903,
+        "f1": 0.8818897637795275,
+        "mcc": 0.1595085592168198,
+        "brier": 0.2156485718875544,
+        "log_loss": 0.623761451349365,
+        "ece_15bin": 0.2217083419119562,
+        "confusion_matrix": [
+          [
+            1,
+            30
+          ],
+          [
+            0,
+            112
+          ]
+        ],
+        "tn": 1,
+        "fp": 30,
+        "fn": 0,
+        "tp": 112
+      },
+      {
+        "task_index": 9,
+        "task": "Reproductive system and breast disorders",
+        "n": 143,
+        "positive_rate": 0.5804195804195804,
+        "threshold": 0.48499999999999993,
+        "roc_auc": 0.5590361445783132,
+        "pr_auc": 0.6176033060549309,
+        "accuracy": 0.6153846153846154,
+        "balanced_accuracy": 0.5416666666666666,
+        "precision": 0.6014492753623188,
+        "recall": 1.0,
+        "specificity": 0.08333333333333333,
+        "f1": 0.751131221719457,
+        "mcc": 0.2238766913880494,
+        "brier": 0.24206087332506976,
+        "log_loss": 0.6772238300653749,
+        "ece_15bin": 0.06702165378557215,
+        "confusion_matrix": [
+          [
+            5,
+            55
+          ],
+          [
+            0,
+            83
+          ]
+        ],
+        "tn": 5,
+        "fp": 55,
+        "fn": 0,
+        "tp": 83
+      },
+      {
+        "task_index": 10,
+        "task": "Neoplasms benign, malignant and unspecified (incl cysts and polyps)",
+        "n": 143,
+        "positive_rate": 0.2517482517482518,
+        "threshold": 0.47828516364097595,
+        "roc_auc": 0.4901349948078921,
+        "pr_auc": 0.23259335847732307,
+        "accuracy": 0.44755244755244755,
+        "balanced_accuracy": 0.5847611630321911,
+        "precision": 0.29523809523809524,
+        "recall": 0.8611111111111112,
+        "specificity": 0.308411214953271,
+        "f1": 0.43971631205673756,
+        "mcc": 0.16656494057448534,
+        "brier": 0.261522945093056,
+        "log_loss": 0.7176479520274034,
+        "ece_15bin": 0.2597124422346795,
+        "confusion_matrix": [
+          [
+            33,
+            74
+          ],
+          [
+            5,
+            31
+          ]
+        ],
+        "tn": 33,
+        "fp": 74,
+        "fn": 5,
+        "tp": 31
+      },
+      {
+        "task_index": 11,
+        "task": "General disorders and administration site conditions",
+        "n": 143,
+        "positive_rate": 0.9440559440559441,
+        "threshold": 0.05,
+        "roc_auc": 0.5680555555555555,
+        "pr_auc": 0.9420261823968457,
+        "accuracy": 0.9440559440559441,
+        "balanced_accuracy": 0.5,
+        "precision": 0.9440559440559441,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.9712230215827338,
+        "mcc": 0.0,
+        "brier": 0.27498704314089956,
+        "log_loss": 0.7431384052479256,
+        "ece_15bin": 0.4720443608043911,
+        "confusion_matrix": [
+          [
+            0,
+            8
+          ],
+          [
+            0,
+            135
+          ]
+        ],
+        "tn": 0,
+        "fp": 8,
+        "fn": 0,
+        "tp": 135
+      },
+      {
+        "task_index": 12,
+        "task": "Endocrine disorders",
+        "n": 143,
+        "positive_rate": 0.1888111888111888,
+        "threshold": 0.5499999999999999,
+        "roc_auc": 0.5560344827586207,
+        "pr_auc": 0.21197471999047357,
+        "accuracy": 0.3006993006993007,
+        "balanced_accuracy": 0.5689655172413793,
+        "precision": 0.2125984251968504,
+        "recall": 1.0,
+        "specificity": 0.13793103448275862,
+        "f1": 0.35064935064935066,
+        "mcc": 0.1712422865906869,
+        "brier": 0.2966160178493011,
+        "log_loss": 0.7872195246917086,
+        "ece_15bin": 0.38136067173697724,
+        "confusion_matrix": [
+          [
+            16,
+            100
+          ],
+          [
+            0,
+            27
+          ]
+        ],
+        "tn": 16,
+        "fp": 100,
+        "fn": 0,
+        "tp": 27
+      },
+      {
+        "task_index": 13,
+        "task": "Surgical and medical procedures",
+        "n": 143,
+        "positive_rate": 0.18181818181818182,
+        "threshold": 0.5240293145179749,
+        "roc_auc": 0.49030243261012496,
+        "pr_auc": 0.17730821786650297,
+        "accuracy": 0.5244755244755245,
+        "balanced_accuracy": 0.5598290598290598,
+        "precision": 0.21621621621621623,
+        "recall": 0.6153846153846154,
+        "specificity": 0.5042735042735043,
+        "f1": 0.32,
+        "mcc": 0.0923594575548959,
+        "brier": 0.2609687165828201,
+        "log_loss": 0.7150576843854097,
+        "ece_15bin": 0.3322367847382605,
+        "confusion_matrix": [
+          [
+            59,
+            58
+          ],
+          [
+            10,
+            16
+          ]
+        ],
+        "tn": 59,
+        "fp": 58,
+        "fn": 10,
+        "tp": 16
+      },
+      {
+        "task_index": 14,
+        "task": "Vascular disorders",
+        "n": 143,
+        "positive_rate": 0.8391608391608392,
+        "threshold": 0.05,
+        "roc_auc": 0.5853260869565218,
+        "pr_auc": 0.856024937859873,
+        "accuracy": 0.8391608391608392,
+        "balanced_accuracy": 0.5,
+        "precision": 0.8391608391608392,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.9125475285171103,
+        "mcc": 0.0,
+        "brier": 0.2548918597315011,
+        "log_loss": 0.7027503355059365,
+        "ece_15bin": 0.34570022750567725,
+        "confusion_matrix": [
+          [
+            0,
+            23
+          ],
+          [
+            0,
+            120
+          ]
+        ],
+        "tn": 0,
+        "fp": 23,
+        "fn": 0,
+        "tp": 120
+      },
+      {
+        "task_index": 15,
+        "task": "Blood and lymphatic system disorders",
+        "n": 143,
+        "positive_rate": 0.6503496503496503,
+        "threshold": 0.4549999999999999,
+        "roc_auc": 0.52,
+        "pr_auc": 0.6751688914844817,
+        "accuracy": 0.6853146853146853,
+        "balanced_accuracy": 0.5592473118279571,
+        "precision": 0.6791044776119403,
+        "recall": 0.978494623655914,
+        "specificity": 0.14,
+        "f1": 0.8017621145374448,
+        "mcc": 0.2326759353853978,
+        "brier": 0.24698027590485994,
+        "log_loss": 0.6870720886645549,
+        "ece_15bin": 0.16256812068965892,
+        "confusion_matrix": [
+          [
+            7,
+            43
+          ],
+          [
+            2,
+            91
+          ]
+        ],
+        "tn": 7,
+        "fp": 43,
+        "fn": 2,
+        "tp": 91
+      },
+      {
+        "task_index": 16,
+        "task": "Skin and subcutaneous tissue disorders",
+        "n": 143,
+        "positive_rate": 0.972027972027972,
+        "threshold": 0.05,
+        "roc_auc": 0.38758992805755393,
+        "pr_auc": 0.9508812616390598,
+        "accuracy": 0.972027972027972,
+        "balanced_accuracy": 0.5,
+        "precision": 0.972027972027972,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.9858156028368793,
+        "mcc": 0.0,
+        "brier": 0.21238401132438295,
+        "log_loss": 0.6170565361414446,
+        "ece_15bin": 0.42603467873760037,
+        "confusion_matrix": [
+          [
+            0,
+            4
+          ],
+          [
+            0,
+            139
+          ]
+        ],
+        "tn": 0,
+        "fp": 4,
+        "fn": 0,
+        "tp": 139
+      },
+      {
+        "task_index": 17,
+        "task": "Congenital, familial and genetic disorders",
+        "n": 143,
+        "positive_rate": 0.20279720279720279,
+        "threshold": 0.4639299511909485,
+        "roc_auc": 0.44298245614035087,
+        "pr_auc": 0.20475704359035776,
+        "accuracy": 0.2097902097902098,
+        "balanced_accuracy": 0.5043859649122807,
+        "precision": 0.20422535211267606,
+        "recall": 1.0,
+        "specificity": 0.008771929824561403,
+        "f1": 0.33918128654970764,
+        "mcc": 0.04232552961427343,
+        "brier": 0.2621271141021248,
+        "log_loss": 0.7174372640547766,
+        "ece_15bin": 0.31381090016631813,
+        "confusion_matrix": [
+          [
+            1,
+            113
+          ],
+          [
+            0,
+            29
+          ]
+        ],
+        "tn": 1,
+        "fp": 113,
+        "fn": 0,
+        "tp": 29
+      },
+      {
+        "task_index": 18,
+        "task": "Infections and infestations",
+        "n": 143,
+        "positive_rate": 0.7762237762237763,
+        "threshold": 0.05,
+        "roc_auc": 0.6024774774774775,
+        "pr_auc": 0.825246408021111,
+        "accuracy": 0.7762237762237763,
+        "balanced_accuracy": 0.5,
+        "precision": 0.7762237762237763,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.8740157480314961,
+        "mcc": 0.0,
+        "brier": 0.21541449101430823,
+        "log_loss": 0.6232308150004149,
+        "ece_15bin": 0.21279603784734555,
+        "confusion_matrix": [
+          [
+            0,
+            32
+          ],
+          [
+            0,
+            111
+          ]
+        ],
+        "tn": 0,
+        "fp": 32,
+        "fn": 0,
+        "tp": 111
+      },
+      {
+        "task_index": 19,
+        "task": "Respiratory, thoracic and mediastinal disorders",
+        "n": 143,
+        "positive_rate": 0.8041958041958042,
+        "threshold": 0.05,
+        "roc_auc": 0.5692546583850931,
+        "pr_auc": 0.8390885907285218,
+        "accuracy": 0.8041958041958042,
+        "balanced_accuracy": 0.5,
+        "precision": 0.8041958041958042,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.8914728682170543,
+        "mcc": 0.0,
+        "brier": 0.2357943648060041,
+        "log_loss": 0.6646980720125181,
+        "ece_15bin": 0.2801196668948327,
+        "confusion_matrix": [
+          [
+            0,
+            28
+          ],
+          [
+            0,
+            115
+          ]
+        ],
+        "tn": 0,
+        "fp": 28,
+        "fn": 0,
+        "tp": 115
+      },
+      {
+        "task_index": 20,
+        "task": "Psychiatric disorders",
+        "n": 143,
+        "positive_rate": 0.7902097902097902,
+        "threshold": 0.05,
+        "roc_auc": 0.39144542772861357,
+        "pr_auc": 0.720000019302676,
+        "accuracy": 0.7902097902097902,
+        "balanced_accuracy": 0.5,
+        "precision": 0.7902097902097902,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.8828125,
+        "mcc": 0.0,
+        "brier": 0.27639538478386133,
+        "log_loss": 0.7461163106607478,
+        "ece_15bin": 0.34307243065400556,
+        "confusion_matrix": [
+          [
+            0,
+            30
+          ],
+          [
+            0,
+            113
+          ]
+        ],
+        "tn": 0,
+        "fp": 30,
+        "fn": 0,
+        "tp": 113
+      },
+      {
+        "task_index": 21,
+        "task": "Renal and urinary disorders",
+        "n": 143,
+        "positive_rate": 0.7062937062937062,
+        "threshold": 0.05,
+        "roc_auc": 0.549033474776049,
+        "pr_auc": 0.7441554171575856,
+        "accuracy": 0.7062937062937062,
+        "balanced_accuracy": 0.5,
+        "precision": 0.7062937062937062,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.8278688524590163,
+        "mcc": 0.0,
+        "brier": 0.24179181109261247,
+        "log_loss": 0.6766756542745065,
+        "ece_15bin": 0.1855791792586134,
+        "confusion_matrix": [
+          [
+            0,
+            42
+          ],
+          [
+            0,
+            101
+          ]
+        ],
+        "tn": 0,
+        "fp": 42,
+        "fn": 0,
+        "tp": 101
+      },
+      {
+        "task_index": 22,
+        "task": "Pregnancy, puerperium and perinatal conditions",
+        "n": 143,
+        "positive_rate": 0.0979020979020979,
+        "threshold": 0.4149999999999999,
+        "roc_auc": 0.3258582502768549,
+        "pr_auc": 0.0743480972338529,
+        "accuracy": 0.1048951048951049,
+        "balanced_accuracy": 0.5038759689922481,
+        "precision": 0.09859154929577464,
+        "recall": 1.0,
+        "specificity": 0.007751937984496124,
+        "f1": 0.17948717948717946,
+        "mcc": 0.02764553446646018,
+        "brier": 0.26359806995983603,
+        "log_loss": 0.7216002540996913,
+        "ece_15bin": 0.4080573153662515,
+        "confusion_matrix": [
+          [
+            1,
+            128
+          ],
+          [
+            0,
+            14
+          ]
+        ],
+        "tn": 1,
+        "fp": 128,
+        "fn": 0,
+        "tp": 14
+      },
+      {
+        "task_index": 23,
+        "task": "Ear and labyrinth disorders",
+        "n": 143,
+        "positive_rate": 0.5034965034965035,
+        "threshold": 0.4799999999999999,
+        "roc_auc": 0.5709115805946792,
+        "pr_auc": 0.5448481983382629,
+        "accuracy": 0.5594405594405595,
+        "balanced_accuracy": 0.5564358372456965,
+        "precision": 0.5338345864661654,
+        "recall": 0.9861111111111112,
+        "specificity": 0.1267605633802817,
+        "f1": 0.6926829268292682,
+        "mcc": 0.22128632182472788,
+        "brier": 0.24739832872098358,
+        "log_loss": 0.6879553096836968,
+        "ece_15bin": 0.041690117204105884,
+        "confusion_matrix": [
+          [
+            9,
+            62
+          ],
+          [
+            1,
+            71
+          ]
+        ],
+        "tn": 9,
+        "fp": 62,
+        "fn": 1,
+        "tp": 71
+      },
+      {
+        "task_index": 24,
+        "task": "Cardiac disorders",
+        "n": 143,
+        "positive_rate": 0.7482517482517482,
+        "threshold": 0.05,
+        "roc_auc": 0.5292056074766355,
+        "pr_auc": 0.7543991442358509,
+        "accuracy": 0.7482517482517482,
+        "balanced_accuracy": 0.5,
+        "precision": 0.7482517482517482,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.856,
+        "mcc": 0.0,
+        "brier": 0.24630614658079908,
+        "log_loss": 0.6857153248652543,
+        "ece_15bin": 0.23860034575829137,
+        "confusion_matrix": [
+          [
+            0,
+            36
+          ],
+          [
+            0,
+            107
+          ]
+        ],
+        "tn": 0,
+        "fp": 36,
+        "fn": 0,
+        "tp": 107
+      },
+      {
+        "task_index": 25,
+        "task": "Nervous system disorders",
+        "n": 143,
+        "positive_rate": 0.986013986013986,
+        "threshold": 0.05,
+        "roc_auc": 0.4822695035460993,
+        "pr_auc": 0.9824891497430448,
+        "accuracy": 0.986013986013986,
+        "balanced_accuracy": 0.5,
+        "precision": 0.986013986013986,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.9929577464788732,
+        "mcc": 0.0,
+        "brier": 0.18069453703738023,
+        "log_loss": 0.5515813302391346,
+        "ece_15bin": 0.4049471700108135,
+        "confusion_matrix": [
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            141
+          ]
+        ],
+        "tn": 0,
+        "fp": 2,
+        "fn": 0,
+        "tp": 141
+      },
+      {
+        "task_index": 26,
+        "task": "Injury, poisoning and procedural complications",
+        "n": 143,
+        "positive_rate": 0.7202797202797203,
+        "threshold": 0.05,
+        "roc_auc": 0.5765776699029126,
+        "pr_auc": 0.7703824753648365,
+        "accuracy": 0.7202797202797203,
+        "balanced_accuracy": 0.5,
+        "precision": 0.7202797202797203,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.8373983739837398,
+        "mcc": 0.0,
+        "brier": 0.23443463139168064,
+        "log_loss": 0.6618493270652166,
+        "ece_15bin": 0.1832332581906885,
+        "confusion_matrix": [
+          [
+            0,
+            40
+          ],
+          [
+            0,
+            103
+          ]
+        ],
+        "tn": 0,
+        "fp": 40,
+        "fn": 0,
+        "tp": 103
+      }
+    ],
+    "loss": 0.6808171357493485
+  },
+  "test": {
+    "n": 3861,
+    "num_molecules": 143,
+    "num_tasks": 27,
+    "valid_roc_auc_tasks": 27,
+    "positive_rate": 0.5646205646205646,
+    "threshold": [
+      0.42999999999999994,
+      0.05,
+      0.5270731449127197,
+      0.4749999999999999,
+      0.05,
+      0.05,
+      0.05,
+      0.42107561230659485,
+      0.4699999999999999,
+      0.48499999999999993,
+      0.47828516364097595,
+      0.05,
+      0.5499999999999999,
+      0.5240293145179749,
+      0.05,
+      0.4549999999999999,
+      0.05,
+      0.4639299511909485,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.4149999999999999,
+      0.4799999999999999,
+      0.05,
+      0.05,
+      0.05
+    ],
+    "roc_auc": 0.5514098231242348,
+    "pr_auc": 0.5930093702862763,
+    "accuracy": 0.6156436156436157,
+    "balanced_accuracy": 0.5060245239189306,
+    "precision": 0.5667162378224938,
+    "recall": 0.9303176257825032,
+    "specificity": 0.08173142205535801,
+    "f1": 0.6658909692119311,
+    "mcc": 0.0008954372352976352,
+    "brier": 0.24320513657037543,
+    "log_loss": 0.6793381225380706,
+    "ece_15bin": 0.25474450896824313,
+    "confusion_matrix": [
+      [
+        252,
+        1429
+      ],
+      [
+        55,
+        2125
+      ]
+    ],
+    "tn": 252,
+    "fp": 1429,
+    "fn": 55,
+    "tp": 2125,
+    "task_metrics": [
+      {
+        "task_index": 0,
+        "task": "Hepatobiliary disorders",
+        "n": 143,
+        "positive_rate": 0.5174825174825175,
+        "threshold": 0.42999999999999994,
+        "roc_auc": 0.43703486094790445,
+        "pr_auc": 0.5015148832422085,
+        "accuracy": 0.5174825174825175,
+        "balanced_accuracy": 0.503427340383862,
+        "precision": 0.5193798449612403,
+        "recall": 0.9054054054054054,
+        "specificity": 0.10144927536231885,
+        "f1": 0.6600985221674878,
+        "mcc": 0.011525738611355526,
+        "brier": 0.25399853411458867,
+        "log_loss": 0.7010898096422186,
+        "ece_15bin": 0.047791134227405864,
+        "confusion_matrix": [
+          [
+            7,
+            62
+          ],
+          [
+            7,
+            67
+          ]
+        ],
+        "tn": 7,
+        "fp": 62,
+        "fn": 7,
+        "tp": 67
+      },
+      {
+        "task_index": 1,
+        "task": "Metabolism and nutrition disorders",
+        "n": 143,
+        "positive_rate": 0.6853146853146853,
+        "threshold": 0.05,
+        "roc_auc": 0.5427437641723356,
+        "pr_auc": 0.7265545471617504,
+        "accuracy": 0.6853146853146853,
+        "balanced_accuracy": 0.5,
+        "precision": 0.6853146853146853,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.8132780082987552,
+        "mcc": 0.0,
+        "brier": 0.24264147919479429,
+        "log_loss": 0.6783618360459795,
+        "ece_15bin": 0.1680735589324177,
+        "confusion_matrix": [
+          [
+            0,
+            45
+          ],
+          [
+            0,
+            98
+          ]
+        ],
+        "tn": 0,
+        "fp": 45,
+        "fn": 0,
+        "tp": 98
+      },
+      {
+        "task_index": 2,
+        "task": "Product issues",
+        "n": 143,
+        "positive_rate": 0.027972027972027972,
+        "threshold": 0.5270731449127197,
+        "roc_auc": 0.7437050359712231,
+        "pr_auc": 0.0751847290640394,
+        "accuracy": 0.4125874125874126,
+        "balanced_accuracy": 0.5764388489208633,
+        "precision": 0.03488372093023256,
+        "recall": 0.75,
+        "specificity": 0.4028776978417266,
+        "f1": 0.06666666666666667,
+        "mcc": 0.051486678602828434,
+        "brier": 0.27660810128022406,
+        "log_loss": 0.7464612601659794,
+        "ece_15bin": 0.49971969415257855,
+        "confusion_matrix": [
+          [
+            56,
+            83
+          ],
+          [
+            1,
+            3
+          ]
+        ],
+        "tn": 56,
+        "fp": 83,
+        "fn": 1,
+        "tp": 3
+      },
+      {
+        "task_index": 3,
+        "task": "Eye disorders",
+        "n": 143,
+        "positive_rate": 0.5664335664335665,
+        "threshold": 0.4749999999999999,
+        "roc_auc": 0.5028872958980486,
+        "pr_auc": 0.5616611835917275,
+        "accuracy": 0.5664335664335665,
+        "balanced_accuracy": 0.5132417363600159,
+        "precision": 0.5736434108527132,
+        "recall": 0.9135802469135802,
+        "specificity": 0.11290322580645161,
+        "f1": 0.7047619047619048,
+        "mcc": 0.044162577623231274,
+        "brier": 0.24629105223817344,
+        "log_loss": 0.6857029942822223,
+        "ece_15bin": 0.05346288318400609,
+        "confusion_matrix": [
+          [
+            7,
+            55
+          ],
+          [
+            7,
+            74
+          ]
+        ],
+        "tn": 7,
+        "fp": 55,
+        "fn": 7,
+        "tp": 74
+      },
+      {
+        "task_index": 4,
+        "task": "Investigations",
+        "n": 143,
+        "positive_rate": 0.8741258741258742,
+        "threshold": 0.05,
+        "roc_auc": 0.5717777777777777,
+        "pr_auc": 0.8805873568673092,
+        "accuracy": 0.8741258741258742,
+        "balanced_accuracy": 0.5,
+        "precision": 0.8741258741258742,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.9328358208955224,
+        "mcc": 0.0,
+        "brier": 0.24009577142488708,
+        "log_loss": 0.6729142430949379,
+        "ece_15bin": 0.3582102702214168,
+        "confusion_matrix": [
+          [
+            0,
+            18
+          ],
+          [
+            0,
+            125
+          ]
+        ],
+        "tn": 0,
+        "fp": 18,
+        "fn": 0,
+        "tp": 125
+      },
+      {
+        "task_index": 5,
+        "task": "Musculoskeletal and connective tissue disorders",
+        "n": 143,
+        "positive_rate": 0.7692307692307693,
+        "threshold": 0.05,
+        "roc_auc": 0.5888429752066116,
+        "pr_auc": 0.814773614843544,
+        "accuracy": 0.7692307692307693,
+        "balanced_accuracy": 0.5,
+        "precision": 0.7692307692307693,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.8695652173913044,
+        "mcc": 0.0,
+        "brier": 0.21633371386606942,
+        "log_loss": 0.6253027119566583,
+        "ece_15bin": 0.2011804222226976,
+        "confusion_matrix": [
+          [
+            0,
+            33
+          ],
+          [
+            0,
+            110
+          ]
+        ],
+        "tn": 0,
+        "fp": 33,
+        "fn": 0,
+        "tp": 110
+      },
+      {
+        "task_index": 6,
+        "task": "Gastrointestinal disorders",
+        "n": 143,
+        "positive_rate": 0.9230769230769231,
+        "threshold": 0.05,
+        "roc_auc": 0.6274104683195593,
+        "pr_auc": 0.9333975969728657,
+        "accuracy": 0.9230769230769231,
+        "balanced_accuracy": 0.5,
+        "precision": 0.9230769230769231,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.9600000000000001,
+        "mcc": 0.0,
+        "brier": 0.22742717330806692,
+        "log_loss": 0.6473051679451736,
+        "ece_15bin": 0.3941569188674847,
+        "confusion_matrix": [
+          [
+            0,
+            11
+          ],
+          [
+            0,
+            132
+          ]
+        ],
+        "tn": 0,
+        "fp": 11,
+        "fn": 0,
+        "tp": 132
+      },
+      {
+        "task_index": 7,
+        "task": "Social circumstances",
+        "n": 143,
+        "positive_rate": 0.13286713286713286,
+        "threshold": 0.42107561230659485,
+        "roc_auc": 0.568760611205433,
+        "pr_auc": 0.1680592279446391,
+        "accuracy": 0.3776223776223776,
+        "balanced_accuracy": 0.5297113752122241,
+        "precision": 0.14285714285714285,
+        "recall": 0.7368421052631579,
+        "specificity": 0.3225806451612903,
+        "f1": 0.2393162393162393,
+        "mcc": 0.04343312700475358,
+        "brier": 0.2063218991108688,
+        "log_loss": 0.6051325899709277,
+        "ece_15bin": 0.30152599857403684,
+        "confusion_matrix": [
+          [
+            40,
+            84
+          ],
+          [
+            5,
+            14
+          ]
+        ],
+        "tn": 40,
+        "fp": 84,
+        "fn": 5,
+        "tp": 14
+      },
+      {
+        "task_index": 8,
+        "task": "Immune system disorders",
+        "n": 143,
+        "positive_rate": 0.7342657342657343,
+        "threshold": 0.4699999999999999,
+        "roc_auc": 0.5278195488721804,
+        "pr_auc": 0.7560606925774854,
+        "accuracy": 0.7272727272727273,
+        "balanced_accuracy": 0.49523809523809526,
+        "precision": 0.7323943661971831,
+        "recall": 0.9904761904761905,
+        "specificity": 0.0,
+        "f1": 0.8421052631578948,
+        "mcc": -0.05048390915763508,
+        "brier": 0.22067387615976042,
+        "log_loss": 0.6339152670812332,
+        "ece_15bin": 0.16108441311162666,
+        "confusion_matrix": [
+          [
+            0,
+            38
+          ],
+          [
+            1,
+            104
+          ]
+        ],
+        "tn": 0,
+        "fp": 38,
+        "fn": 1,
+        "tp": 104
+      },
+      {
+        "task_index": 9,
+        "task": "Reproductive system and breast disorders",
+        "n": 143,
+        "positive_rate": 0.5454545454545454,
+        "threshold": 0.48499999999999993,
+        "roc_auc": 0.5453648915187377,
+        "pr_auc": 0.5826371163439386,
+        "accuracy": 0.5454545454545454,
+        "balanced_accuracy": 0.5012820512820513,
+        "precision": 0.5460992907801419,
+        "recall": 0.9871794871794872,
+        "specificity": 0.015384615384615385,
+        "f1": 0.7031963470319634,
+        "mcc": 0.010872134550890703,
+        "brier": 0.24587504758073342,
+        "log_loss": 0.6848771126952422,
+        "ece_15bin": 0.04719970088738662,
+        "confusion_matrix": [
+          [
+            1,
+            64
+          ],
+          [
+            1,
+            77
+          ]
+        ],
+        "tn": 1,
+        "fp": 64,
+        "fn": 1,
+        "tp": 77
+      },
+      {
+        "task_index": 10,
+        "task": "Neoplasms benign, malignant and unspecified (incl cysts and polyps)",
+        "n": 143,
+        "positive_rate": 0.2727272727272727,
+        "threshold": 0.47828516364097595,
+        "roc_auc": 0.5441321499013806,
+        "pr_auc": 0.3060562568346052,
+        "accuracy": 0.3986013986013986,
+        "balanced_accuracy": 0.5384615384615384,
+        "precision": 0.2920353982300885,
+        "recall": 0.8461538461538461,
+        "specificity": 0.23076923076923078,
+        "f1": 0.43421052631578955,
+        "mcc": 0.08414063238233425,
+        "brier": 0.2667703652648754,
+        "log_loss": 0.7288982440970644,
+        "ece_15bin": 0.2726166233732984,
+        "confusion_matrix": [
+          [
+            24,
+            80
+          ],
+          [
+            6,
+            33
+          ]
+        ],
+        "tn": 24,
+        "fp": 80,
+        "fn": 6,
+        "tp": 33
+      },
+      {
+        "task_index": 11,
+        "task": "General disorders and administration site conditions",
+        "n": 143,
+        "positive_rate": 0.8881118881118881,
+        "threshold": 0.05,
+        "roc_auc": 0.44758858267716534,
+        "pr_auc": 0.8938027817044829,
+        "accuracy": 0.8881118881118881,
+        "balanced_accuracy": 0.5,
+        "precision": 0.8881118881118881,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.9407407407407408,
+        "mcc": 0.0,
+        "brier": 0.26312459455313575,
+        "log_loss": 0.719275866905006,
+        "ece_15bin": 0.4052307716199568,
+        "confusion_matrix": [
+          [
+            0,
+            16
+          ],
+          [
+            0,
+            127
+          ]
+        ],
+        "tn": 0,
+        "fp": 16,
+        "fn": 0,
+        "tp": 127
+      },
+      {
+        "task_index": 12,
+        "task": "Endocrine disorders",
+        "n": 143,
+        "positive_rate": 0.23076923076923078,
+        "threshold": 0.5499999999999999,
+        "roc_auc": 0.47851239669421486,
+        "pr_auc": 0.2464724496827979,
+        "accuracy": 0.27972027972027974,
+        "balanced_accuracy": 0.44696969696969696,
+        "precision": 0.20833333333333334,
+        "recall": 0.7575757575757576,
+        "specificity": 0.13636363636363635,
+        "f1": 0.32679738562091504,
+        "mcc": -0.12163340819996028,
+        "brier": 0.29198641469618547,
+        "log_loss": 0.7778948132695339,
+        "ece_15bin": 0.33603892459735996,
+        "confusion_matrix": [
+          [
+            15,
+            95
+          ],
+          [
+            8,
+            25
+          ]
+        ],
+        "tn": 15,
+        "fp": 95,
+        "fn": 8,
+        "tp": 25
+      },
+      {
+        "task_index": 13,
+        "task": "Surgical and medical procedures",
+        "n": 143,
+        "positive_rate": 0.09090909090909091,
+        "threshold": 0.5240293145179749,
+        "roc_auc": 0.6011834319526628,
+        "pr_auc": 0.20060904363019527,
+        "accuracy": 0.6363636363636364,
+        "balanced_accuracy": 0.5576923076923077,
+        "precision": 0.11764705882352941,
+        "recall": 0.46153846153846156,
+        "specificity": 0.6538461538461539,
+        "f1": 0.1875,
+        "mcc": 0.06924880085198111,
+        "brier": 0.25387624753515825,
+        "log_loss": 0.7005786035512812,
+        "ece_15bin": 0.4142859236343757,
+        "confusion_matrix": [
+          [
+            85,
+            45
+          ],
+          [
+            7,
+            6
+          ]
+        ],
+        "tn": 85,
+        "fp": 45,
+        "fn": 7,
+        "tp": 6
+      },
+      {
+        "task_index": 14,
+        "task": "Vascular disorders",
+        "n": 143,
+        "positive_rate": 0.7832167832167832,
+        "threshold": 0.05,
+        "roc_auc": 0.5869815668202765,
+        "pr_auc": 0.8120645974824401,
+        "accuracy": 0.7832167832167832,
+        "balanced_accuracy": 0.5,
+        "precision": 0.7832167832167832,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.8784313725490196,
+        "mcc": 0.0,
+        "brier": 0.2451527580373952,
+        "log_loss": 0.6830083466336595,
+        "ece_15bin": 0.27683362969151737,
+        "confusion_matrix": [
+          [
+            0,
+            31
+          ],
+          [
+            0,
+            112
+          ]
+        ],
+        "tn": 0,
+        "fp": 31,
+        "fn": 0,
+        "tp": 112
+      },
+      {
+        "task_index": 15,
+        "task": "Blood and lymphatic system disorders",
+        "n": 143,
+        "positive_rate": 0.5804195804195804,
+        "threshold": 0.4549999999999999,
+        "roc_auc": 0.4616465863453815,
+        "pr_auc": 0.5553039153608781,
+        "accuracy": 0.6013986013986014,
+        "balanced_accuracy": 0.5365461847389559,
+        "precision": 0.6,
+        "recall": 0.9397590361445783,
+        "specificity": 0.13333333333333333,
+        "f1": 0.732394366197183,
+        "mcc": 0.12547100018550184,
+        "brier": 0.2505285805429869,
+        "log_loss": 0.694160144042784,
+        "ece_15bin": 0.0894001951584449,
+        "confusion_matrix": [
+          [
+            8,
+            52
+          ],
+          [
+            5,
+            78
+          ]
+        ],
+        "tn": 8,
+        "fp": 52,
+        "fn": 5,
+        "tp": 78
+      },
+      {
+        "task_index": 16,
+        "task": "Skin and subcutaneous tissue disorders",
+        "n": 143,
+        "positive_rate": 0.958041958041958,
+        "threshold": 0.05,
+        "roc_auc": 0.6216545012165451,
+        "pr_auc": 0.9504078027178139,
+        "accuracy": 0.958041958041958,
+        "balanced_accuracy": 0.5,
+        "precision": 0.958041958041958,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.9785714285714286,
+        "mcc": 0.0,
+        "brier": 0.2010612815438285,
+        "log_loss": 0.5937424210114726,
+        "ece_15bin": 0.40183409610828313,
+        "confusion_matrix": [
+          [
+            0,
+            6
+          ],
+          [
+            0,
+            137
+          ]
+        ],
+        "tn": 0,
+        "fp": 6,
+        "fn": 0,
+        "tp": 137
+      },
+      {
+        "task_index": 17,
+        "task": "Congenital, familial and genetic disorders",
+        "n": 143,
+        "positive_rate": 0.11888111888111888,
+        "threshold": 0.4639299511909485,
+        "roc_auc": 0.5147058823529412,
+        "pr_auc": 0.17478598272056228,
+        "accuracy": 0.11188811188811189,
+        "balanced_accuracy": 0.47058823529411764,
+        "precision": 0.11267605633802817,
+        "recall": 0.9411764705882353,
+        "specificity": 0.0,
+        "f1": 0.2012578616352201,
+        "mcc": -0.2284634020970603,
+        "brier": 0.26599279912771945,
+        "log_loss": 0.7251922695880454,
+        "ece_15bin": 0.40843418448955027,
+        "confusion_matrix": [
+          [
+            0,
+            126
+          ],
+          [
+            1,
+            16
+          ]
+        ],
+        "tn": 0,
+        "fp": 126,
+        "fn": 1,
+        "tp": 16
+      },
+      {
+        "task_index": 18,
+        "task": "Infections and infestations",
+        "n": 143,
+        "positive_rate": 0.7062937062937062,
+        "threshold": 0.05,
+        "roc_auc": 0.6535832154644036,
+        "pr_auc": 0.7962617199834435,
+        "accuracy": 0.7062937062937062,
+        "balanced_accuracy": 0.5,
+        "precision": 0.7062937062937062,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.8278688524590163,
+        "mcc": 0.0,
+        "brier": 0.21607442958480502,
+        "log_loss": 0.6244396485954311,
+        "ece_15bin": 0.15099472391021834,
+        "confusion_matrix": [
+          [
+            0,
+            42
+          ],
+          [
+            0,
+            101
+          ]
+        ],
+        "tn": 0,
+        "fp": 42,
+        "fn": 0,
+        "tp": 101
+      },
+      {
+        "task_index": 19,
+        "task": "Respiratory, thoracic and mediastinal disorders",
+        "n": 143,
+        "positive_rate": 0.7622377622377622,
+        "threshold": 0.05,
+        "roc_auc": 0.5652995143011333,
+        "pr_auc": 0.7980516173778112,
+        "accuracy": 0.7622377622377622,
+        "balanced_accuracy": 0.5,
+        "precision": 0.7622377622377622,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.8650793650793651,
+        "mcc": 0.0,
+        "brier": 0.23422572971525474,
+        "log_loss": 0.6615472370067804,
+        "ece_15bin": 0.24143605778267335,
+        "confusion_matrix": [
+          [
+            0,
+            34
+          ],
+          [
+            0,
+            109
+          ]
+        ],
+        "tn": 0,
+        "fp": 34,
+        "fn": 0,
+        "tp": 109
+      },
+      {
+        "task_index": 20,
+        "task": "Psychiatric disorders",
+        "n": 143,
+        "positive_rate": 0.7132867132867133,
+        "threshold": 0.05,
+        "roc_auc": 0.505738880918221,
+        "pr_auc": 0.7049558646883839,
+        "accuracy": 0.7132867132867133,
+        "balanced_accuracy": 0.5,
+        "precision": 0.7132867132867133,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.8326530612244898,
+        "mcc": 0.0,
+        "brier": 0.26433692586436364,
+        "log_loss": 0.7219166035002683,
+        "ece_15bin": 0.24050409852207957,
+        "confusion_matrix": [
+          [
+            0,
+            41
+          ],
+          [
+            0,
+            102
+          ]
+        ],
+        "tn": 0,
+        "fp": 41,
+        "fn": 0,
+        "tp": 102
+      },
+      {
+        "task_index": 21,
+        "task": "Renal and urinary disorders",
+        "n": 143,
+        "positive_rate": 0.5874125874125874,
+        "threshold": 0.05,
+        "roc_auc": 0.6054277643260694,
+        "pr_auc": 0.6514938592095159,
+        "accuracy": 0.5874125874125874,
+        "balanced_accuracy": 0.5,
+        "precision": 0.5874125874125874,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.7400881057268722,
+        "mcc": 0.0,
+        "brier": 0.24603059116318537,
+        "log_loss": 0.6852310579898999,
+        "ece_15bin": 0.07815241396843967,
+        "confusion_matrix": [
+          [
+            0,
+            59
+          ],
+          [
+            0,
+            84
+          ]
+        ],
+        "tn": 0,
+        "fp": 59,
+        "fn": 0,
+        "tp": 84
+      },
+      {
+        "task_index": 22,
+        "task": "Pregnancy, puerperium and perinatal conditions",
+        "n": 143,
+        "positive_rate": 0.04895104895104895,
+        "threshold": 0.4149999999999999,
+        "roc_auc": 0.525735294117647,
+        "pr_auc": 0.0798499143812335,
+        "accuracy": 0.055944055944055944,
+        "balanced_accuracy": 0.5036764705882353,
+        "precision": 0.04929577464788732,
+        "recall": 1.0,
+        "specificity": 0.007352941176470588,
+        "f1": 0.09395973154362416,
+        "mcc": 0.01903861684142169,
+        "brier": 0.2727937362448711,
+        "log_loss": 0.7406875122560591,
+        "ece_15bin": 0.4727980871717413,
+        "confusion_matrix": [
+          [
+            1,
+            135
+          ],
+          [
+            0,
+            7
+          ]
+        ],
+        "tn": 1,
+        "fp": 135,
+        "fn": 0,
+        "tp": 7
+      },
+      {
+        "task_index": 23,
+        "task": "Ear and labyrinth disorders",
+        "n": 143,
+        "positive_rate": 0.3776223776223776,
+        "threshold": 0.4799999999999999,
+        "roc_auc": 0.4924053266749896,
+        "pr_auc": 0.4021652133932192,
+        "accuracy": 0.3916083916083916,
+        "balanced_accuracy": 0.4893882646691635,
+        "precision": 0.37209302325581395,
+        "recall": 0.8888888888888888,
+        "specificity": 0.0898876404494382,
+        "f1": 0.5245901639344261,
+        "mcc": -0.034621781846606595,
+        "brier": 0.2659889872241167,
+        "log_loss": 0.725294464140266,
+        "ece_15bin": 0.16614580216941302,
+        "confusion_matrix": [
+          [
+            8,
+            81
+          ],
+          [
+            6,
+            48
+          ]
+        ],
+        "tn": 8,
+        "fp": 81,
+        "fn": 6,
+        "tp": 48
+      },
+      {
+        "task_index": 24,
+        "task": "Cardiac disorders",
+        "n": 143,
+        "positive_rate": 0.6923076923076923,
+        "threshold": 0.05,
+        "roc_auc": 0.537534435261708,
+        "pr_auc": 0.7367284603490176,
+        "accuracy": 0.6923076923076923,
+        "balanced_accuracy": 0.5,
+        "precision": 0.6923076923076923,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.8181818181818181,
+        "mcc": 0.0,
+        "brier": 0.24177488740432845,
+        "log_loss": 0.6764737122336865,
+        "ece_15bin": 0.17364032910420346,
+        "confusion_matrix": [
+          [
+            0,
+            44
+          ],
+          [
+            0,
+            99
+          ]
+        ],
+        "tn": 0,
+        "fp": 44,
+        "fn": 0,
+        "tp": 99
+      },
+      {
+        "task_index": 25,
+        "task": "Nervous system disorders",
+        "n": 143,
+        "positive_rate": 0.9370629370629371,
+        "threshold": 0.05,
+        "roc_auc": 0.541044776119403,
+        "pr_auc": 0.9578492221048384,
+        "accuracy": 0.9370629370629371,
+        "balanced_accuracy": 0.5,
+        "precision": 0.9370629370629371,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.9675090252707581,
+        "mcc": 0.0,
+        "brier": 0.17862460406985803,
+        "log_loss": 0.5459563589020513,
+        "ece_15bin": 0.3423447777758112,
+        "confusion_matrix": [
+          [
+            0,
+            9
+          ],
+          [
+            0,
+            134
+          ]
+        ],
+        "tn": 0,
+        "fp": 9,
+        "fn": 0,
+        "tp": 134
+      },
+      {
+        "task_index": 26,
+        "task": "Injury, poisoning and procedural complications",
+        "n": 143,
+        "positive_rate": 0.7202797202797203,
+        "threshold": 0.05,
+        "roc_auc": 0.5485436893203883,
+        "pr_auc": 0.7439633474987164,
+        "accuracy": 0.7202797202797203,
+        "balanced_accuracy": 0.5,
+        "precision": 0.7202797202797203,
+        "recall": 1.0,
+        "specificity": 0.0,
+        "f1": 0.8373983739837398,
+        "mcc": 0.0,
+        "brier": 0.23192910654990206,
+        "log_loss": 0.6567690119240457,
+        "ece_15bin": 0.17500610868413966,
+        "confusion_matrix": [
+          [
+            0,
+            40
+          ],
+          [
+            0,
+            103
+          ]
+        ],
+        "tn": 0,
+        "fp": 40,
+        "fn": 0,
+        "tp": 103
+      }
+    ],
+    "loss": 0.6793381311337091,
+    "evaluation_seconds": 0.6329329013824463,
+    "molecules_per_second": 225.93232187434197
+  },
+  "runtime": {
+    "hostname": "euclid",
+    "platform": "Linux-5.4.0-177-generic-x86_64-with-glibc2.31",
+    "python": "3.9.13",
+    "torch": "2.8.0+cu128",
+    "torch_cuda": "12.8",
+    "cuda_available": true,
+    "device": "cuda:0",
+    "rank": 0,
+    "world_size": 1,
+    "cpu_count": 96,
+    "cpu_affinity": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56,
+      57,
+      58,
+      59,
+      60,
+      61,
+      62,
+      63,
+      64,
+      65,
+      66,
+      67,
+      68,
+      69,
+      70,
+      71,
+      72,
+      73,
+      74,
+      75,
+      76,
+      77,
+      78,
+      79,
+      80,
+      81,
+      82,
+      83,
+      84,
+      85,
+      86,
+      87,
+      88,
+      89,
+      90,
+      91,
+      92,
+      93,
+      94,
+      95
+    ],
+    "num_workers_per_rank": 4,
+    "visible_devices": "7",
+    "gpu": {
+      "name": "NVIDIA A100 80GB PCIe",
+      "total_memory_gib": 79.1510009765625,
+      "compute_capability": "8.0",
+      "bf16_supported": true
+    },
+    "dataset": "sider",
+    "num_tasks": 27,
+    "task_names": [
+      "Hepatobiliary disorders",
+      "Metabolism and nutrition disorders",
+      "Product issues",
+      "Eye disorders",
+      "Investigations",
+      "Musculoskeletal and connective tissue disorders",
+      "Gastrointestinal disorders",
+      "Social circumstances",
+      "Immune system disorders",
+      "Reproductive system and breast disorders",
+      "Neoplasms benign, malignant and unspecified (incl cysts and polyps)",
+      "General disorders and administration site conditions",
+      "Endocrine disorders",
+      "Surgical and medical procedures",
+      "Vascular disorders",
+      "Blood and lymphatic system disorders",
+      "Skin and subcutaneous tissue disorders",
+      "Congenital, familial and genetic disorders",
+      "Infections and infestations",
+      "Respiratory, thoracic and mediastinal disorders",
+      "Psychiatric disorders",
+      "Renal and urinary disorders",
+      "Pregnancy, puerperium and perinatal conditions",
+      "Ear and labyrinth disorders",
+      "Cardiac disorders",
+      "Nervous system disorders",
+      "Injury, poisoning and procedural complications"
+    ],
+    "model_name": "fg_ppgn",
+    "model_config": {
+      "pair_dim": 72,
+      "message_dim": 48,
+      "pair_layers": 3,
+      "pair_mlp_depth": 2,
+      "group_phi_dim": 48,
+      "group_dim": 72,
+      "group_type_dim": 16,
+      "dropout": 0.1,
+      "lambda_init": 0.1,
+      "pair_token_budget": 1600000,
+      "bucket_size": 4096
+    },
+    "parameter_count": {
+      "total": 296838,
+      "trainable": 296838
+    },
+    "initialization": {
+      "mode": "scratch",
+      "pretrained_checkpoint": null,
+      "pretrained_checkpoint_sha256": null,
+      "source_epoch": null,
+      "loaded_backbone_tensor_count": 0,
+      "reinitialized_head_keys": [
+        "head.classifier.0.bias",
+        "head.classifier.0.weight",
+        "head.classifier.1.bias",
+        "head.classifier.1.weight",
+        "head.classifier.4.bias",
+        "head.classifier.4.weight"
+      ]
+    },
+    "seed": 43,
+    "run_signature": "f9fac15d5fdfa2c89b79f442c4ade4fc048707e5d64e6634be63148697075e21"
+  },
+  "model_config": {
+    "pair_dim": 72,
+    "message_dim": 48,
+    "pair_layers": 3,
+    "pair_mlp_depth": 2,
+    "group_phi_dim": 48,
+    "group_dim": 72,
+    "group_type_dim": 16,
+    "dropout": 0.1,
+    "lambda_init": 0.1,
+    "pair_token_budget": 1600000,
+    "bucket_size": 4096
+  },
+  "run_signature": "f9fac15d5fdfa2c89b79f442c4ade4fc048707e5d64e6634be63148697075e21",
+  "best_checkpoint": "artifacts/downstream/sider/fg_ppgn/scratch/seed_43/best.pt"
+}

@@ -1,0 +1,62 @@
+{
+  "datasets": [
+    "bace",
+    "bbbp",
+    "tox21",
+    "clintox",
+    "hiv",
+    "sider"
+  ],
+  "seeds": [
+    42,
+    43,
+    44
+  ],
+  "metric": "macro ROC-AUC over tasks with both classes in the held-out test split",
+  "uncertainty": "sample standard deviation across training seeds",
+  "split": "existing DeepChem-compatible scaffold 80/10/10 split",
+  "filter": "num_atoms <= 100; one unsupported dummy-atom ClinTox molecule also excluded",
+  "selection": "validation ROC-AUC only; no test-time model selection",
+  "model_metadata": {
+    "dmpnn": {
+      "display": "D-MPNN (Chemprop)",
+      "family": "D-MPNN",
+      "initialization": "Scratch"
+    },
+    "gin_scratch": {
+      "display": "GIN (shared scratch)",
+      "family": "GIN",
+      "initialization": "Scratch"
+    },
+    "attrmasking": {
+      "display": "AttrMasking",
+      "family": "GIN",
+      "initialization": "Pretrained"
+    },
+    "mgssl": {
+      "display": "MGSSL",
+      "family": "GIN",
+      "initialization": "Pretrained"
+    },
+    "molclr_scratch": {
+      "display": "MolCLR backbone (scratch)",
+      "family": "MolCLR GIN",
+      "initialization": "Scratch"
+    },
+    "molclr": {
+      "display": "MolCLR",
+      "family": "MolCLR GIN",
+      "initialization": "Pretrained"
+    },
+    "ours": {
+      "display": "CCT-Fusion (ours)",
+      "family": "GIN+RWSE / FG-PPGN fusion",
+      "initialization": "Explore 2"
+    },
+    "ours_anchor": {
+      "display": "GIN+RWSE anchor (Explore 2)",
+      "family": "GIN+RWSE",
+      "initialization": "Explore 2 mixed"
+    }
+  }
+}

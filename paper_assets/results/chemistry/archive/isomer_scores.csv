@@ -1,0 +1,7 @@
+split,dataset,model,endpoint_index,structural_pairs,discordant_pairs,rank_accuracy
+-1,bace,,,0,0,
+-1,bbbp,,,0,0,
+-1,tox21,,,0,0,
+-1,clintox,,,0,0,
+-1,hiv,,,0,0,
+-1,sider,,,0,0,

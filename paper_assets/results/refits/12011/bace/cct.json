@@ -1,0 +1,5 @@
+{
+  "alpha": 0.0,
+  "ridge_penalty": 1.0,
+  "scale": 0.01
+}

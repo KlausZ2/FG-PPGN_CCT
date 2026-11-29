@@ -1,0 +1,22 @@
+{
+  "dataset": "bace",
+  "num_original": 1513,
+  "num_eligible": 1513,
+  "num_removed": 0,
+  "removal_reasons_not_mutually_exclusive": {
+    "over_100_atoms": 0,
+    "unsupported_atom_or_chirality": 0,
+    "parse_or_alignment": 0
+  },
+  "split_counts": {
+    "train": 1210,
+    "valid": 151,
+    "test": 152
+  },
+  "max_atoms": 100,
+  "task_names": [
+    "Class"
+  ],
+  "edge_direction_nonzero_count": 282,
+  "source_records_sha256": "1dc1bcd27abace296be00ba8e16057ac82a96548549e1100f62bc751afe09f09"
+}

@@ -1,0 +1,22 @@
+{
+  "dataset": "hiv",
+  "num_original": 41119,
+  "num_eligible": 41015,
+  "num_removed": 104,
+  "removal_reasons_not_mutually_exclusive": {
+    "over_100_atoms": 104,
+    "unsupported_atom_or_chirality": 0,
+    "parse_or_alignment": 0
+  },
+  "split_counts": {
+    "train": 32813,
+    "valid": 4100,
+    "test": 4102
+  },
+  "max_atoms": 100,
+  "task_names": [
+    "HIV_active"
+  ],
+  "edge_direction_nonzero_count": 0,
+  "source_records_sha256": "612af7e8f1135359533430df3bdd01d133f8d55f63efdbcca45162d91ca8da1d"
+}

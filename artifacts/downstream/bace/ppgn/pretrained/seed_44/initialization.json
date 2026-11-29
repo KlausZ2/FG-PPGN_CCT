@@ -1,0 +1,15 @@
+{
+  "mode": "pretrained_backbone_finetune_all",
+  "pretrained_checkpoint": "artifacts/ppgn/best.pt",
+  "pretrained_checkpoint_sha256": "d175947525501bb90fe15fcc2aae5e7e0e5dd462a0cf6505c318028ce217cc73",
+  "source_epoch": 30,
+  "loaded_backbone_tensor_count": 55,
+  "reinitialized_head_keys": [
+    "head.classifier.0.bias",
+    "head.classifier.0.weight",
+    "head.classifier.1.bias",
+    "head.classifier.1.weight",
+    "head.classifier.4.bias",
+    "head.classifier.4.weight"
+  ]
+}

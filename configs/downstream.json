@@ -1,0 +1,127 @@
+{
+  "experiment_name": "moleculenet_transfer_six_datasets",
+  "pretraining_config": "configs/experiment.json",
+  "pretrained_checkpoints": {
+    "fg_ppgn": "artifacts/fg_ppgn/best.pt",
+    "ppgn": "artifacts/ppgn/best.pt",
+    "gin_plus_rwse": "artifacts/gin_plus_rwse/best.pt"
+  },
+  "datasets": {
+    "bace": {
+      "display_name": "BACE (classification)",
+      "url": "https://deepchemdata.s3-us-west-1.amazonaws.com/datasets/bace.csv",
+      "md5": "ba7f8fa3fdf463a811fa7edea8c982c2",
+      "raw_csv": "data/raw/downstream/bace.csv",
+      "processed_dir": "data/processed/downstream/bace",
+      "smiles_column": "mol",
+      "label_column": "Class"
+    },
+    "bbbp": {
+      "display_name": "BBBP",
+      "url": "https://deepchemdata.s3-us-west-1.amazonaws.com/datasets/BBBP.csv",
+      "md5": "66286cb9e6b148bd75d80c870df580fb",
+      "raw_csv": "data/raw/downstream/BBBP.csv",
+      "processed_dir": "data/processed/downstream/bbbp",
+      "smiles_column": "smiles",
+      "label_column": "p_np"
+    },
+    "tox21": {
+      "display_name": "Tox21",
+      "url": "https://deepchemdata.s3-us-west-1.amazonaws.com/datasets/tox21.csv.gz",
+      "md5": "2882d69e70bba0fec14995f26787cc25",
+      "raw_csv": "data/raw/downstream/tox21.csv.gz",
+      "processed_dir": "data/processed/downstream/tox21",
+      "smiles_column": "smiles",
+      "label_columns": [
+        "NR-AR", "NR-AR-LBD", "NR-AhR", "NR-Aromatase", "NR-ER",
+        "NR-ER-LBD", "NR-PPAR-gamma", "SR-ARE", "SR-ATAD5",
+        "SR-HSE", "SR-MMP", "SR-p53"
+      ]
+    },
+    "clintox": {
+      "display_name": "ClinTox",
+      "url": "https://deepchemdata.s3-us-west-1.amazonaws.com/datasets/clintox.csv.gz",
+      "md5": "db4f2df08be8ae92814e9d6a2d015284",
+      "raw_csv": "data/raw/downstream/clintox.csv.gz",
+      "processed_dir": "data/processed/downstream/clintox",
+      "smiles_column": "smiles",
+      "label_columns": ["FDA_APPROVED", "CT_TOX"]
+    },
+    "hiv": {
+      "display_name": "HIV",
+      "url": "https://deepchemdata.s3-us-west-1.amazonaws.com/datasets/HIV.csv",
+      "md5": "9ad10c88f82f1dac7eb5c52b668c30a7",
+      "raw_csv": "data/raw/downstream/HIV.csv",
+      "processed_dir": "data/processed/downstream/hiv",
+      "smiles_column": "smiles",
+      "label_column": "HIV_active"
+    },
+    "sider": {
+      "display_name": "SIDER",
+      "url": "https://deepchemdata.s3-us-west-1.amazonaws.com/datasets/sider.csv.gz",
+      "md5": "77c0ef421f7cc8ce963c5836c8761fd2",
+      "raw_csv": "data/raw/downstream/sider.csv.gz",
+      "processed_dir": "data/processed/downstream/sider",
+      "smiles_column": "smiles",
+      "label_columns": [
+        "Hepatobiliary disorders",
+        "Metabolism and nutrition disorders",
+        "Product issues",
+        "Eye disorders",
+        "Investigations",
+        "Musculoskeletal and connective tissue disorders",
+        "Gastrointestinal disorders",
+        "Social circumstances",
+        "Immune system disorders",
+        "Reproductive system and breast disorders",
+        "Neoplasms benign, malignant and unspecified (incl cysts and polyps)",
+        "General disorders and administration site conditions",
+        "Endocrine disorders",
+        "Surgical and medical procedures",
+        "Vascular disorders",
+        "Blood and lymphatic system disorders",
+        "Skin and subcutaneous tissue disorders",
+        "Congenital, familial and genetic disorders",
+        "Infections and infestations",
+        "Respiratory, thoracic and mediastinal disorders",
+        "Psychiatric disorders",
+        "Renal and urinary disorders",
+        "Pregnancy, puerperium and perinatal conditions",
+        "Ear and labyrinth disorders",
+        "Cardiac disorders",
+        "Nervous system disorders",
+        "Injury, poisoning and procedural complications"
+      ]
+    }
+  },
+  "preprocessing": {
+    "split": [0.8, 0.1, 0.1],
+    "split_method": "deepchem_scaffold",
+    "rwse_steps": 20,
+    "workers": 12
+  },
+  "training": {
+    "seeds": [42, 43, 44],
+    "epochs": 100,
+    "min_epochs": 20,
+    "early_stopping_patience": 20,
+    "learning_rate": 0.0003,
+    "weight_decay": 0.00001,
+    "warmup_epochs": 5,
+    "min_learning_rate": 0.000001,
+    "gradient_clip": 5.0,
+    "amp": "bf16",
+    "positive_class_weight": "auto",
+    "num_workers": 4,
+    "prefetch_factor": 2,
+    "pin_memory": true,
+    "persistent_workers": true,
+    "dense_pair_token_budget": 180000,
+    "dense_bucket_size": 256,
+    "sparse_batch_size": 64,
+    "monitor": "roc_auc",
+    "resume": true,
+    "output_dir": "artifacts/downstream"
+  }
+}
+

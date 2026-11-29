@@ -1,4 +1,0 @@
-dataset,runs,best_kernel_variant,best_model,best_h1,best_h2,best_mask,best_test_acc_mean,best_test_acc_std,mean_test_acc,median_test_acc
-BZR,4,ca_cooccur_graph,gin,6,5,"[7, 10, 32, 50]",0.8469037940379405,0.016797649960406016,0.8388785380909365,0.8370415537488708
-MUTAG,4,ca_random_graph,dgcnn,2,4,"[0, 2, 3]",0.8613086770981508,0.06702560212170643,0.8559032716927454,0.8559032716927453
-PTC_MR,4,ca_tfidf_cooccur,gin,1,1,"[1, 2, 4, 5, 6, 10, 11, 12, 14]",0.5928571428571429,0.020858287199696457,0.5864495798319327,0.5871848739495799

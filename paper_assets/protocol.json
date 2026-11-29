@@ -1,0 +1,78 @@
+{
+  "datasets": [
+    "bace",
+    "bbbp",
+    "tox21",
+    "clintox",
+    "hiv",
+    "sider"
+  ],
+  "scaffold_seeds": [
+    9137,
+    12011
+  ],
+  "original_partition_id": 0,
+  "model_seed": 42,
+  "split_candidates": 24,
+  "fractions": [
+    0.8,
+    0.1,
+    0.1
+  ],
+  "eligibility": "Use the comparison-notebook eligible.npy mask before allocating or fitting any split.",
+  "gin_init": {
+    "bace": "pretrained",
+    "bbbp": "pretrained",
+    "tox21": "pretrained",
+    "clintox": "scratch",
+    "hiv": "pretrained",
+    "sider": "scratch"
+  },
+  "backbone": {
+    "max_epochs": 20,
+    "patience": 6,
+    "warmup": 2,
+    "lr": 0.0003,
+    "wd": 1e-05,
+    "min_lr": 1e-06,
+    "sparse_batch": 128,
+    "pair_budget": 120000,
+    "bucket_size": 256
+  },
+  "adapt": {
+    "max_epochs": 50,
+    "patience": 15,
+    "lr": 1e-05,
+    "wd": 0.0,
+    "alpha": 0.5,
+    "gradient_clip": 5.0
+  },
+  "controls": "Fit the compact QED-pretrained teacher for the historical CCT procedure. Use the same initial GIN, same partitions and backbone budget for all methods. Compare true and train-only permuted teacher rows with identical optimization. Record a frozen score at epoch zero.",
+  "capacity_datasets": [
+    "bace",
+    "bbbp",
+    "tox21",
+    "clintox",
+    "hiv",
+    "sider"
+  ],
+  "capacity": "On each new split of all six downstream datasets, fit three standalone scratch pair encoders: FG-PPGN, equal-width PPGN, and nearest-parameter-count wider PPGN. Compare them with the QED-pretrained FG-PPGN under the same split, seed, labels, and backbone budget.",
+  "capacity_amendment": "The initial control covered BACE and BBBP. It was expanded to every downstream dataset for consistent manuscript reporting; no hyperparameters or existing runs were changed.",
+  "ppgn_comparison": "On the common-eligibility original partition, fit the compact PPGN from scratch and from the QED checkpoint for every dataset and seed. Select the initialization independently within each seed block using validation ROC-AUC, then expose only the selected PPGN row in the comparison table.",
+  "uncertainty": {
+    "replicates": 2000,
+    "seed": 62801,
+    "unit": "entire test scaffold, shared resample across methods and the three original model seeds",
+    "single_class": "keep two-class endpoints in each replicate and count omissions"
+  },
+  "interventions": "All original test datasets and seeds. Suppress group messages or attention, permute vocabulary IDs or map all group memberships through one atom permutation per molecule. Report the standalone FG-PPGN view with fixed permutations; retain legacy exploratory views only for audit provenance.",
+  "two_gin": "On the original partition, evaluate all three unordered pairs from the three independently trained baseline GIN seeds at fixed equal logit weights.",
+  "primary_statistic": "Equal-dataset macro ROC-AUC; report every split and signed differences. The new splits are alternative partitions of the same benchmark collection.",
+  "training_seed_repeats": [
+    42,
+    43,
+    44
+  ],
+  "seed_repeat_amendment": "Before inspecting any follow-up test metric, repeat the identical pre-specified fits at seeds 43 and 44 on each partition, including the common-eligibility original partition. No hyperparameter changes.",
+  "initialization_sensitivity": "In each of the two new partitions and each of the three fixed seeds, fit the alternate scratch/QED GIN with the same budget. Choose initialization by GIN validation ROC-AUC (ties retain the fixed initialization), then apply the same partial update with the same wide teacher."
+}

@@ -1,0 +1,5 @@
+typed-argument-parser==1.11.0
+tensorboardX==2.6.5
+hyperopt==0.2.7
+pandas-flavor==0.7.0
+descriptastorus==2.8.0

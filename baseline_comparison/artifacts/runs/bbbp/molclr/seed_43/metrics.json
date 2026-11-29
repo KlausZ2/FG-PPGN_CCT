@@ -1,0 +1,47 @@
+{
+  "dataset": "bbbp",
+  "model": "molclr",
+  "seed": 43,
+  "best_epoch": 59,
+  "valid_roc_auc": 0.9246031746031745,
+  "test_roc_auc": 0.7197235202492211,
+  "valid_per_task_roc_auc": [
+    0.9246031746031745
+  ],
+  "test_per_task_roc_auc": [
+    0.7197235202492211
+  ],
+  "split_counts": {
+    "train": 1631,
+    "valid": 202,
+    "test": 203
+  },
+  "max_atoms": 100,
+  "initialization": {
+    "model": "molclr",
+    "pretrained": true,
+    "checkpoint": "baseline_comparison/vendor/MolCLR/ckpt/pretrained_gin/checkpoints/model.pth",
+    "checkpoint_sha256": "93bc4f02ea8847cd44fa21ec3f65600ff2f4a7ae6d3a85e8519a5bcc56afc20a",
+    "loaded_tensor_count": 63,
+    "loaded_parameter_count": 2407201
+  },
+  "parameter_count": 2601573,
+  "training_seconds": 77.19104766845703,
+  "selection_rule": "maximum validation macro ROC-AUC; test evaluated once",
+  "pos_weight": [
+    0.2162565290927887
+  ],
+  "args": {
+    "dataset": "bbbp",
+    "model": "molclr",
+    "seed": 43,
+    "device": "cuda:4",
+    "epochs": 100,
+    "min_epochs": 20,
+    "early_stopping_patience": 20,
+    "batch_size": 64,
+    "workers": 2,
+    "amp": "bf16",
+    "force": false
+  }
+}

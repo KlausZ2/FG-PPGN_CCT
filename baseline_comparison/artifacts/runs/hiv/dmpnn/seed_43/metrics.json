@@ -1,0 +1,32 @@
+{
+  "dataset": "hiv",
+  "model": "dmpnn",
+  "seed": 43,
+  "test_roc_auc": 0.7521880504529441,
+  "test_per_task_roc_auc": [
+    0.7521880504529441
+  ],
+  "split_counts": {
+    "train": 32813,
+    "valid": 4100,
+    "test": 4102
+  },
+  "max_atoms": 100,
+  "initialization": {
+    "pretrained": false,
+    "mode": "scratch",
+    "implementation": "official Chemprop v1.7.0",
+    "official_commit": "97c03cb658be4081bbc4e8655e6670eff80d26a4"
+  },
+  "selection_rule": "best validation ROC-AUC checkpoint; test evaluated once",
+  "training_seconds": 1874.0625457763672,
+  "args": {
+    "dataset": "hiv",
+    "seed": 43,
+    "gpu": 7,
+    "epochs": 30,
+    "batch_size": 64,
+    "workers": 2,
+    "force": false
+  }
+}

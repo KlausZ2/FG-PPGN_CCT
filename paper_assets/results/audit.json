@@ -1,0 +1,86 @@
+{
+  "status": "pass",
+  "checked_partitions": 18,
+  "checked_seed_blocks": 54,
+  "checked_prediction_series": 720,
+  "coverage": {
+    "archived_seed_runs": 18,
+    "refit_seed_runs": 54,
+    "refit_capacity_runs": 36,
+    "alternate_initializations": 36,
+    "ppgn_initialization_selections": 18,
+    "paired_external_scores": 108,
+    "intervention_scores": 180,
+    "bootstrap_replicates": 2000
+  },
+  "reported_macro_auc": {
+    "development": {
+      "cct": 0.7736467113148903,
+      "fg_ppgn_plus_gin": 0.7792079614879058,
+      "gin_rwse": 0.7660101583905986,
+      "fg_ppgn": 0.7278862216111134
+    },
+    "original_refit": {
+      "cct": 0.7640327164648588,
+      "fg_ppgn_plus_gin": 0.7596557622991957,
+      "gin_rwse": 0.7490691581631278,
+      "fg_ppgn": 0.7100453447798979
+    },
+    "new_a": {
+      "cct": 0.7735641240758574,
+      "fg_ppgn_plus_gin": 0.7813054635149818,
+      "gin_rwse": 0.7649618372683827,
+      "fg_ppgn": 0.7436316317736139
+    },
+    "new_b": {
+      "cct": 0.795009874686468,
+      "fg_ppgn_plus_gin": 0.8017054379871213,
+      "gin_rwse": 0.7903240985606416,
+      "fg_ppgn": 0.7472878137996274
+    }
+  },
+  "max_abs_intervention_replay_auc_delta": 1.9659033719809926e-06,
+  "protocol_sha256": "649eb0f5710938ad731afdf8c398eb0a6f87ce44c0c2336552f8892d19eb66a0",
+  "figures": [
+    {
+      "file": "figures/fg_instance_propagation.pdf",
+      "sha256": "ff2612df7b76a59db25abc5e999f1b837b0f775b37cf09ef238d3456f1fff1fb"
+    },
+    {
+      "file": "figures/fg_instance_propagation.png",
+      "sha256": "4d036258aa3b9a60b24f70ecf418d033aec89c62844d66b0e5b18ac9a0eaf0fb"
+    },
+    {
+      "file": "figures/fg_pipeline.pdf",
+      "sha256": "748dd8d4912a8e401b6433adf16452ac5b8fe25c5adb23c8191e0e198d888086"
+    },
+    {
+      "file": "figures/fg_pipeline.png",
+      "sha256": "f7dc3b399713955e0bf1721d8cf08687cacf11a6da302b194ebfa26619589b83"
+    },
+    {
+      "file": "figures/scaffold_differences.pdf",
+      "sha256": "b411ef5c9353af151fcb96849de81e0faf414166b36ea0dc404dc3c4f6c1dfad"
+    },
+    {
+      "file": "figures/scaffold_differences.png",
+      "sha256": "0eb695773b019cda7e822b829069ec21cdd0c2860fba8e0bf7832ac629b0a9a2"
+    },
+    {
+      "file": "figures/group_interventions.pdf",
+      "sha256": "fb956a050e9919a2104468389f01cba2b90b2d93ec29f8ec2c632bedb5a72bf9"
+    },
+    {
+      "file": "figures/group_interventions.png",
+      "sha256": "c665fa5a6fc9341c7d981c412bef77d80e10de6eff3b23af258e06feaf3d8d06"
+    },
+    {
+      "file": "figures/group_pairs.pdf",
+      "sha256": "2e13efebe3ea95008ef7bd732836a8b8c37b67a2eeda31d1ba7b76a2fb5b2570"
+    },
+    {
+      "file": "figures/group_pairs.png",
+      "sha256": "bf258c3d9d525948efada59906165bbddb1fd89b4fc4bc7ac82eee19003f52ef"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "mode": "pretrained_backbone_finetune_all",
+  "pretrained_checkpoint": "artifacts/gin_plus_rwse/best.pt",
+  "pretrained_checkpoint_sha256": "255c26c20a10584bdb173cb1362791f46d324d3c6511c62c1d01deaf2d8f7417",
+  "source_epoch": 25,
+  "loaded_backbone_tensor_count": 206,
+  "reinitialized_head_keys": [
+    "head.0.bias",
+    "head.0.weight",
+    "head.3.bias",
+    "head.3.weight",
+    "head.6.bias",
+    "head.6.weight"
+  ]
+}

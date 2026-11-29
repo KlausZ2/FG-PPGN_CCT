@@ -1,0 +1,10 @@
+{
+  "archived_seed_runs": 18,
+  "refit_seed_runs": 54,
+  "refit_capacity_runs": 36,
+  "alternate_initializations": 36,
+  "ppgn_initialization_selections": 18,
+  "paired_external_scores": 108,
+  "intervention_scores": 180,
+  "bootstrap_replicates": 2000
+}

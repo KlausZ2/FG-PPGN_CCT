@@ -1,0 +1,128 @@
+[
+  {
+    "dataset": "bace",
+    "seed": 42,
+    "max_probability_difference": 0.0,
+    "replay_auc_delta": 0.0,
+    "max_teacher_logit_difference": 0.004198908805847168
+  },
+  {
+    "dataset": "bace",
+    "seed": 43,
+    "max_probability_difference": 0.0,
+    "replay_auc_delta": 0.0,
+    "max_teacher_logit_difference": 0.09127044677734375
+  },
+  {
+    "dataset": "bace",
+    "seed": 44,
+    "max_probability_difference": 0.0,
+    "replay_auc_delta": 0.0,
+    "max_teacher_logit_difference": 0.012728095054626465
+  },
+  {
+    "dataset": "bbbp",
+    "seed": 42,
+    "max_probability_difference": 0.0,
+    "replay_auc_delta": 0.0,
+    "max_teacher_logit_difference": 0.003532886505126953
+  },
+  {
+    "dataset": "bbbp",
+    "seed": 43,
+    "max_probability_difference": 0.0,
+    "replay_auc_delta": 0.0,
+    "max_teacher_logit_difference": 0.7391866445541382
+  },
+  {
+    "dataset": "bbbp",
+    "seed": 44,
+    "max_probability_difference": 0.0008726418018341064,
+    "replay_auc_delta": 0.0,
+    "max_teacher_logit_difference": 0.022320985794067383
+  },
+  {
+    "dataset": "tox21",
+    "seed": 42,
+    "max_probability_difference": 0.0012617707252502441,
+    "replay_auc_delta": 0.0,
+    "max_teacher_logit_difference": 0.10286223888397217
+  },
+  {
+    "dataset": "tox21",
+    "seed": 43,
+    "max_probability_difference": 0.0019522607326507568,
+    "replay_auc_delta": 0.0,
+    "max_teacher_logit_difference": 0.07082116603851318
+  },
+  {
+    "dataset": "tox21",
+    "seed": 44,
+    "max_probability_difference": 0.0015839338302612305,
+    "replay_auc_delta": 0.0,
+    "max_teacher_logit_difference": 0.48233699798583984
+  },
+  {
+    "dataset": "clintox",
+    "seed": 42,
+    "max_probability_difference": 0.0,
+    "replay_auc_delta": 0.0,
+    "max_teacher_logit_difference": 2.3365020751953125e-05
+  },
+  {
+    "dataset": "clintox",
+    "seed": 43,
+    "max_probability_difference": 0.0004338473081588745,
+    "replay_auc_delta": 0.0,
+    "max_teacher_logit_difference": 0.0002923011779785156
+  },
+  {
+    "dataset": "clintox",
+    "seed": 44,
+    "max_probability_difference": 0.0,
+    "replay_auc_delta": 0.0,
+    "max_teacher_logit_difference": 0.0006811618804931641
+  },
+  {
+    "dataset": "hiv",
+    "seed": 42,
+    "max_probability_difference": 0.0009897351264953613,
+    "replay_auc_delta": 1.9659033719809926e-06,
+    "max_teacher_logit_difference": 0.009811043739318848
+  },
+  {
+    "dataset": "hiv",
+    "seed": 43,
+    "max_probability_difference": 0.00021344423294067383,
+    "replay_auc_delta": 0.0,
+    "max_teacher_logit_difference": 0.12253135442733765
+  },
+  {
+    "dataset": "hiv",
+    "seed": 44,
+    "max_probability_difference": 0.0004738420248031616,
+    "replay_auc_delta": 0.0,
+    "max_teacher_logit_difference": 0.9468548893928528
+  },
+  {
+    "dataset": "sider",
+    "seed": 42,
+    "max_probability_difference": 0.0009568333625793457,
+    "replay_auc_delta": 0.0,
+    "max_teacher_logit_difference": 0.0001665651798248291
+  },
+  {
+    "dataset": "sider",
+    "seed": 43,
+    "max_probability_difference": 0.000531315803527832,
+    "replay_auc_delta": 0.0,
+    "max_teacher_logit_difference": 0.0009188055992126465
+  },
+  {
+    "dataset": "sider",
+    "seed": 44,
+    "max_probability_difference": 0.0,
+    "replay_auc_delta": 0.0,
+    "max_teacher_logit_difference": 0.001283884048461914
+  }
+]

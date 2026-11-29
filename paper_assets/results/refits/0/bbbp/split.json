@@ -1,0 +1,18 @@
+{
+  "method": "original DeepChem scaffold partition",
+  "split_seed": 0,
+  "dataset": "bbbp",
+  "hash": "b3d7a82b9da3f0d3b261bd215133d770de10a85a2fafdddd67d6411c2c28da62",
+  "eligible": 2036,
+  "counts": {
+    "train": 1631,
+    "valid": 202,
+    "test": 203
+  },
+  "scaffold_counts": [
+    617,
+    202,
+    203
+  ],
+  "scaffold_overlap": 0
+}

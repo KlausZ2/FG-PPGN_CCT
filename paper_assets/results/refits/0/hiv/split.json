@@ -1,0 +1,18 @@
+{
+  "method": "original DeepChem scaffold partition",
+  "split_seed": 0,
+  "dataset": "hiv",
+  "hash": "acf3c0027e994827fc3cf280089f786c33e86fd3589e755138b133f29bc28fa7",
+  "eligible": 41015,
+  "counts": {
+    "train": 32813,
+    "valid": 4100,
+    "test": 4102
+  },
+  "scaffold_counts": [
+    10804,
+    4100,
+    4102
+  ],
+  "scaffold_overlap": 0
+}

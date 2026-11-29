@@ -1,0 +1,71 @@
+{
+  "objective": 3.179622060862727e-07,
+  "size_loss": 9.907482590063834e-09,
+  "positive_rate_loss": 1.2322188939848355e-06,
+  "observed_label_loss": 0.0,
+  "invalid_binary_cells": [],
+  "splits": [
+    {
+      "count": 32812,
+      "labeled": [
+        32812
+      ],
+      "positive": [
+        1142
+      ],
+      "positive_rate": [
+        0.034804339875655246
+      ]
+    },
+    {
+      "count": 4101,
+      "labeled": [
+        4101
+      ],
+      "positive": [
+        136
+      ],
+      "positive_rate": [
+        0.033162643257742014
+      ]
+    },
+    {
+      "count": 4102,
+      "labeled": [
+        4102
+      ],
+      "positive": [
+        147
+      ],
+      "positive_rate": [
+        0.03583617747440273
+      ]
+    }
+  ],
+  "selected_trial": 8,
+  "method": "randomized label-balanced scaffold group search",
+  "seed": 9137,
+  "trials": 24,
+  "fractions": [
+    0.8,
+    0.1,
+    0.1
+  ],
+  "scaffold_count": 19006,
+  "scaffold_overlap_count": 0,
+  "split_seed": 9137,
+  "dataset": "hiv",
+  "hash": "e7a9beafe4e68860fcb7e9a0f1809ae3e98d9f768a8d34e64f020d70c0816f1e",
+  "eligible": 41015,
+  "counts": {
+    "train": 32812,
+    "valid": 4101,
+    "test": 4102
+  },
+  "scaffold_counts": [
+    14763,
+    2120,
+    2123
+  ],
+  "scaffold_overlap": 0
+}

@@ -1,0 +1,71 @@
+{
+  "objective": 4.660130351695447e-05,
+  "size_loss": 8.481971696570412e-06,
+  "positive_rate_loss": 0.00015247732728153625,
+  "observed_label_loss": 0.0,
+  "invalid_binary_cells": [],
+  "splits": [
+    {
+      "count": 1210,
+      "labeled": [
+        1210
+      ],
+      "positive": [
+        552
+      ],
+      "positive_rate": [
+        0.456198347107438
+      ]
+    },
+    {
+      "count": 152,
+      "labeled": [
+        152
+      ],
+      "positive": [
+        72
+      ],
+      "positive_rate": [
+        0.47368421052631576
+      ]
+    },
+    {
+      "count": 151,
+      "labeled": [
+        151
+      ],
+      "positive": [
+        67
+      ],
+      "positive_rate": [
+        0.44370860927152317
+      ]
+    }
+  ],
+  "selected_trial": 7,
+  "method": "randomized label-balanced scaffold group search",
+  "seed": 12011,
+  "trials": 24,
+  "fractions": [
+    0.8,
+    0.1,
+    0.1
+  ],
+  "scaffold_count": 671,
+  "scaffold_overlap_count": 0,
+  "split_seed": 12011,
+  "dataset": "bace",
+  "hash": "2aa2f21f4c42983fa5184ecd827f0a6ca51ce3872b5ed5294e0102186be5e5bc",
+  "eligible": 1513,
+  "counts": {
+    "train": 1210,
+    "valid": 152,
+    "test": 151
+  },
+  "scaffold_counts": [
+    531,
+    71,
+    69
+  ],
+  "scaffold_overlap": 0
+}

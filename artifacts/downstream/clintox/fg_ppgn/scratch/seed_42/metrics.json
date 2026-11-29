@@ -1,0 +1,427 @@
+{
+  "dataset": "clintox",
+  "dataset_display_name": "ClinTox",
+  "num_tasks": 2,
+  "task_names": [
+    "FDA_APPROVED",
+    "CT_TOX"
+  ],
+  "model": "fg_ppgn",
+  "initialization": "scratch",
+  "seed": 42,
+  "parameters": {
+    "total": 293213,
+    "trainable": 293213
+  },
+  "best_epoch": 60,
+  "selection_metric": "roc_auc",
+  "best_validation_metric": 0.9356252764815846,
+  "selected_threshold_from_validation": [
+    0.065,
+    0.9349999999999999
+  ],
+  "total_training_seconds_this_invocation": 75.08366370201111,
+  "initialization_manifest": {
+    "mode": "scratch",
+    "pretrained_checkpoint": null,
+    "pretrained_checkpoint_sha256": null,
+    "source_epoch": null,
+    "loaded_backbone_tensor_count": 0,
+    "reinitialized_head_keys": [
+      "head.classifier.0.bias",
+      "head.classifier.0.weight",
+      "head.classifier.1.bias",
+      "head.classifier.1.weight",
+      "head.classifier.4.bias",
+      "head.classifier.4.weight"
+    ]
+  },
+  "validation": {
+    "n": 296,
+    "num_molecules": 148,
+    "num_tasks": 2,
+    "valid_roc_auc_tasks": 2,
+    "positive_rate": 0.5033783783783784,
+    "threshold": [
+      0.065,
+      0.9349999999999999
+    ],
+    "roc_auc": 0.9358785692880689,
+    "pr_auc": 0.849990774911412,
+    "accuracy": 0.9831081081081081,
+    "balanced_accuracy": 0.8095238095238095,
+    "precision": 0.9930555555555556,
+    "recall": 0.7857142857142857,
+    "specificity": 0.8333333333333333,
+    "f1": 0.8601398601398602,
+    "mcc": 0.7794099407528374,
+    "brier": 0.0563790703821771,
+    "log_loss": 0.18288232192835588,
+    "ece_15bin": 0.0813878878232916,
+    "confusion_matrix": [
+      [
+        145,
+        2
+      ],
+      [
+        3,
+        146
+      ]
+    ],
+    "tn": 145,
+    "fp": 2,
+    "fn": 3,
+    "tp": 146,
+    "task_metrics": [
+      {
+        "task_index": 0,
+        "task": "FDA_APPROVED",
+        "n": 148,
+        "positive_rate": 0.9594594594594594,
+        "threshold": 0.065,
+        "roc_auc": 0.9512910798122066,
+        "pr_auc": 0.9975825050985513,
+        "accuracy": 0.9864864864864865,
+        "balanced_accuracy": 0.8333333333333333,
+        "precision": 0.9861111111111112,
+        "recall": 1.0,
+        "specificity": 0.6666666666666666,
+        "f1": 0.993006993006993,
+        "mcc": 0.8108066399625792,
+        "brier": 0.046652550154172114,
+        "log_loss": 0.1520023602162106,
+        "ece_15bin": 0.07062977100596635,
+        "confusion_matrix": [
+          [
+            4,
+            2
+          ],
+          [
+            0,
+            142
+          ]
+        ],
+        "tn": 4,
+        "fp": 2,
+        "fn": 0,
+        "tp": 142
+      },
+      {
+        "task_index": 1,
+        "task": "CT_TOX",
+        "n": 148,
+        "positive_rate": 0.0472972972972973,
+        "threshold": 0.9349999999999999,
+        "roc_auc": 0.9204660587639311,
+        "pr_auc": 0.7023990447242727,
+        "accuracy": 0.9797297297297297,
+        "balanced_accuracy": 0.7857142857142857,
+        "precision": 1.0,
+        "recall": 0.5714285714285714,
+        "specificity": 1.0,
+        "f1": 0.7272727272727273,
+        "mcc": 0.7480132415430957,
+        "brier": 0.06610559061018208,
+        "log_loss": 0.21376228364050115,
+        "ece_15bin": 0.09214600464061683,
+        "confusion_matrix": [
+          [
+            141,
+            0
+          ],
+          [
+            3,
+            4
+          ]
+        ],
+        "tn": 141,
+        "fp": 0,
+        "fn": 3,
+        "tp": 4
+      }
+    ],
+    "loss": 0.18288231052055554
+  },
+  "test": {
+    "n": 296,
+    "num_molecules": 148,
+    "num_tasks": 2,
+    "valid_roc_auc_tasks": 2,
+    "positive_rate": 0.5033783783783784,
+    "threshold": [
+      0.065,
+      0.9349999999999999
+    ],
+    "roc_auc": 0.8944296736523825,
+    "pr_auc": 0.7254085089725903,
+    "accuracy": 0.9256756756756757,
+    "balanced_accuracy": 0.592913495290724,
+    "precision": 0.6421911421911422,
+    "recall": 0.5892086330935252,
+    "specificity": 0.5966183574879227,
+    "f1": 0.6072695035460993,
+    "mcc": 0.24152078317369524,
+    "brier": 0.1099259226103576,
+    "log_loss": 0.335641009020171,
+    "ece_15bin": 0.1568974878881253,
+    "confusion_matrix": [
+      [
+        136,
+        11
+      ],
+      [
+        11,
+        138
+      ]
+    ],
+    "tn": 136,
+    "fp": 11,
+    "fn": 11,
+    "tp": 138,
+    "task_metrics": [
+      {
+        "task_index": 0,
+        "task": "FDA_APPROVED",
+        "n": 148,
+        "positive_rate": 0.9391891891891891,
+        "threshold": 0.065,
+        "roc_auc": 0.9040767386091128,
+        "pr_auc": 0.9931898303179931,
+        "accuracy": 0.9324324324324325,
+        "balanced_accuracy": 0.6003197442046363,
+        "precision": 0.951048951048951,
+        "recall": 0.9784172661870504,
+        "specificity": 0.2222222222222222,
+        "f1": 0.9645390070921986,
+        "mcc": 0.26539457783661163,
+        "brier": 0.10914320832211766,
+        "log_loss": 0.33282525522795364,
+        "ece_15bin": 0.16626612169391203,
+        "confusion_matrix": [
+          [
+            2,
+            7
+          ],
+          [
+            3,
+            136
+          ]
+        ],
+        "tn": 2,
+        "fp": 7,
+        "fn": 3,
+        "tp": 136
+      },
+      {
+        "task_index": 1,
+        "task": "CT_TOX",
+        "n": 148,
+        "positive_rate": 0.06756756756756757,
+        "threshold": 0.9349999999999999,
+        "roc_auc": 0.8847826086956521,
+        "pr_auc": 0.45762718762718757,
+        "accuracy": 0.918918918918919,
+        "balanced_accuracy": 0.5855072463768116,
+        "precision": 0.3333333333333333,
+        "recall": 0.2,
+        "specificity": 0.9710144927536232,
+        "f1": 0.25,
+        "mcc": 0.21764698851077888,
+        "brier": 0.11070863689859753,
+        "log_loss": 0.3384567628123884,
+        "ece_15bin": 0.14752885408233854,
+        "confusion_matrix": [
+          [
+            134,
+            4
+          ],
+          [
+            8,
+            2
+          ]
+        ],
+        "tn": 134,
+        "fp": 4,
+        "fn": 8,
+        "tp": 2
+      }
+    ],
+    "loss": 0.3356409955870461,
+    "evaluation_seconds": 0.1546311378479004,
+    "molecules_per_second": 957.1164130317468
+  },
+  "runtime": {
+    "hostname": "euclid",
+    "platform": "Linux-5.4.0-177-generic-x86_64-with-glibc2.31",
+    "python": "3.9.13",
+    "torch": "2.8.0+cu128",
+    "torch_cuda": "12.8",
+    "cuda_available": true,
+    "device": "cuda:0",
+    "rank": 0,
+    "world_size": 1,
+    "cpu_count": 96,
+    "cpu_affinity": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56,
+      57,
+      58,
+      59,
+      60,
+      61,
+      62,
+      63,
+      64,
+      65,
+      66,
+      67,
+      68,
+      69,
+      70,
+      71,
+      72,
+      73,
+      74,
+      75,
+      76,
+      77,
+      78,
+      79,
+      80,
+      81,
+      82,
+      83,
+      84,
+      85,
+      86,
+      87,
+      88,
+      89,
+      90,
+      91,
+      92,
+      93,
+      94,
+      95
+    ],
+    "num_workers_per_rank": 4,
+    "visible_devices": "5",
+    "gpu": {
+      "name": "NVIDIA A100 80GB PCIe",
+      "total_memory_gib": 79.1510009765625,
+      "compute_capability": "8.0",
+      "bf16_supported": true
+    },
+    "dataset": "clintox",
+    "num_tasks": 2,
+    "task_names": [
+      "FDA_APPROVED",
+      "CT_TOX"
+    ],
+    "model_name": "fg_ppgn",
+    "model_config": {
+      "pair_dim": 72,
+      "message_dim": 48,
+      "pair_layers": 3,
+      "pair_mlp_depth": 2,
+      "group_phi_dim": 48,
+      "group_dim": 72,
+      "group_type_dim": 16,
+      "dropout": 0.1,
+      "lambda_init": 0.1,
+      "pair_token_budget": 1600000,
+      "bucket_size": 4096
+    },
+    "parameter_count": {
+      "total": 293213,
+      "trainable": 293213
+    },
+    "initialization": {
+      "mode": "scratch",
+      "pretrained_checkpoint": null,
+      "pretrained_checkpoint_sha256": null,
+      "source_epoch": null,
+      "loaded_backbone_tensor_count": 0,
+      "reinitialized_head_keys": [
+        "head.classifier.0.bias",
+        "head.classifier.0.weight",
+        "head.classifier.1.bias",
+        "head.classifier.1.weight",
+        "head.classifier.4.bias",
+        "head.classifier.4.weight"
+      ]
+    },
+    "seed": 42,
+    "run_signature": "a94e3377600f23a7a1f979039bfeb5ddf53b50ca26bdde77e4acc0853e0adbe8"
+  },
+  "model_config": {
+    "pair_dim": 72,
+    "message_dim": 48,
+    "pair_layers": 3,
+    "pair_mlp_depth": 2,
+    "group_phi_dim": 48,
+    "group_dim": 72,
+    "group_type_dim": 16,
+    "dropout": 0.1,
+    "lambda_init": 0.1,
+    "pair_token_budget": 1600000,
+    "bucket_size": 4096
+  },
+  "run_signature": "a94e3377600f23a7a1f979039bfeb5ddf53b50ca26bdde77e4acc0853e0adbe8",
+  "best_checkpoint": "artifacts/downstream/clintox/fg_ppgn/scratch/seed_42/best.pt"
+}

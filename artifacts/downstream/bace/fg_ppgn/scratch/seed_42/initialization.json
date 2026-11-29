@@ -1,0 +1,15 @@
+{
+  "mode": "scratch",
+  "pretrained_checkpoint": null,
+  "pretrained_checkpoint_sha256": null,
+  "source_epoch": null,
+  "loaded_backbone_tensor_count": 0,
+  "reinitialized_head_keys": [
+    "head.classifier.0.bias",
+    "head.classifier.0.weight",
+    "head.classifier.1.bias",
+    "head.classifier.1.weight",
+    "head.classifier.4.bias",
+    "head.classifier.4.weight"
+  ]
+}

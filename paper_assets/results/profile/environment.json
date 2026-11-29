@@ -1,0 +1,17 @@
+{
+  "gpu": "NVIDIA A100 80GB PCIe",
+  "torch": "2.8.0+cu128",
+  "rdkit": "2025.09.2",
+  "python": "3.9.13",
+  "precision": "float32 (teacher/pair), bfloat16 autocast (GIN)",
+  "batch_size": 8,
+  "repetitions": 12,
+  "warmup": 4,
+  "device_memory": "extra peak allocated bytes above resident weights and both input batches",
+  "timing": "synchronized wall clock; inputs on device; 3 distinct batches per stratum; cached graph representation",
+  "parameters": {
+    "GIN": 1044787,
+    "PPGN": 647169,
+    "FG-PPGN": 1229837
+  }
+}

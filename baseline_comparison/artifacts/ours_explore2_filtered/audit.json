@@ -1,0 +1,12 @@
+{
+  "source": "frozen CCT-Fusion predictions",
+  "source_prediction_root": "paper_assets/results",
+  "seeds": [
+    42,
+    43,
+    44
+  ],
+  "evaluation_filter": "num_atoms <= 100 and official-GIN-compatible atom categories",
+  "important_scope_note": "The held-out test predictions are filtered identically to the baselines. The frozen source checkpoints were trained on the original unfiltered scaffold training split and are retained only as a historical comparison.",
+  "mean_absolute_filter_delta": 0.0018178931075688329
+}

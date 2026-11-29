@@ -1,8 +1,0 @@
-dataset,best_model,fusion,variant,test_acc_mean,test_acc_std,hidden_dim,num_layers,dropout,context_variant,config_rank,h1,h2,mask,run_name
-MUTAG,dgcnn,ca_sep,wlcl,0.8718349928876246,0.06731539376274907,64,3,0.5,ca_random_graph,1,3,1,"[0, 2, 3]",context_gnn_full_top1_allmodels_20260808
-PTC_MR,dgcnn,ca_sep,wlcl,0.6394117647058823,0.0757945926900699,128,3,0.3,ca_random_graph,2,6,3,"[1, 2, 6, 16]",context_gnn_refine_mutag_ptc_dgcnn128_l3_drop03_20260808
-ENZYMES,dgcnn,ca_learned,learned_wlcl,0.425,0.04503085362035432,128,4,0.3,ca_cooccur_graph,1,3,1,[],context_gnn_refine_mbe_dgcnn128_l4_drop03_20260808
-IMDB-BINARY,gcn,ca_learned,learned_wlcl,0.7529999999999999,0.04237924020083418,128,4,0.3,ca_cooccur_graph,1,2,1,[],context_gnn_refine_imdb_cox2_gcn128_l4_drop03_20260808
-BZR,gine,ca_sep,wlcl,0.8641576332429992,0.03509522262419397,128,4,0.3,ca_random_graph,2,4,3,[23],context_gnn_refine_bzr_gine128_l4_drop03_20260808
-COX2,gcn,ca_learned,learned_wlcl,0.8160146419583618,0.03516117413834432,128,4,0.3,ca_cooccur_graph,1,3,1,[],context_gnn_refine_imdb_cox2_gcn128_l4_drop03_20260808
-DHFR,gin,ca_sep,wlcl,0.796253049843151,0.028479210197860396,128,4,0.3,ca_cooccur_graph,1,7,1,"[12, 13, 16, 28, 41, 47, 52]",context_gnn_refine_dhfr_gin128_l4_drop03_20260808

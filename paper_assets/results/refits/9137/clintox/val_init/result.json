@@ -1,0 +1,11 @@
+{
+  "dataset": "clintox",
+  "split": 9137,
+  "seed": 42,
+  "fixed": "scratch",
+  "alternative": "pretrained",
+  "fixed_validation": 0.9108494363929147,
+  "alternative_validation": 0.8878287707997854,
+  "selected": "scratch",
+  "test_auc": 0.7516764225348801
+}

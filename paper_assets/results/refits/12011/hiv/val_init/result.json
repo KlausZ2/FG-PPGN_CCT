@@ -1,0 +1,11 @@
+{
+  "dataset": "hiv",
+  "split": 12011,
+  "seed": 42,
+  "fixed": "pretrained",
+  "alternative": "scratch",
+  "fixed_validation": 0.771876895253106,
+  "alternative_validation": 0.8043599446540699,
+  "selected": "scratch",
+  "test_auc": 0.8018650962576195
+}

@@ -1,0 +1,47 @@
+{
+  "dataset": "bbbp",
+  "model": "gin_scratch",
+  "seed": 42,
+  "best_epoch": 8,
+  "valid_roc_auc": 0.9223214285714285,
+  "test_roc_auc": 0.6813668224299065,
+  "valid_per_task_roc_auc": [
+    0.9223214285714285
+  ],
+  "test_per_task_roc_auc": [
+    0.6813668224299065
+  ],
+  "split_counts": {
+    "train": 1631,
+    "valid": 202,
+    "test": 203
+  },
+  "max_atoms": 100,
+  "initialization": {
+    "model": "gin_scratch",
+    "pretrained": false,
+    "checkpoint": null,
+    "checkpoint_sha256": null,
+    "loaded_tensor_count": 0,
+    "loaded_parameter_count": 0
+  },
+  "parameter_count": 1858201,
+  "training_seconds": 22.28043031692505,
+  "selection_rule": "maximum validation macro ROC-AUC; test evaluated once",
+  "pos_weight": [
+    0.2162565290927887
+  ],
+  "args": {
+    "dataset": "bbbp",
+    "model": "gin_scratch",
+    "seed": 42,
+    "device": "cuda:4",
+    "epochs": 100,
+    "min_epochs": 20,
+    "early_stopping_patience": 20,
+    "batch_size": 64,
+    "workers": 2,
+    "amp": "bf16",
+    "force": false
+  }
+}

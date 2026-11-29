@@ -1,0 +1,66 @@
+{
+  "experiment_name": "zinc250k_qed_classification",
+  "dataset": {
+    "raw_csv": "data/raw/zinc250k.csv",
+    "processed_dir": "data/processed/zinc250k_qed07",
+    "label_property": "qed",
+    "label_threshold": 0.7,
+    "split": [0.8, 0.1, 0.1],
+    "split_seed": 20251124,
+    "rwse_steps": 20,
+    "preprocess_workers": 48
+  },
+  "training": {
+    "seed": 42,
+    "epochs": 30,
+    "early_stopping_patience": 7,
+    "min_epochs": 8,
+    "learning_rate": 0.0005,
+    "weight_decay": 0.00001,
+    "warmup_epochs": 2,
+    "min_learning_rate": 0.000001,
+    "gradient_clip": 5.0,
+    "amp": "bf16",
+    "num_workers": 12,
+    "prefetch_factor": 3,
+    "pin_memory": true,
+    "persistent_workers": true,
+    "positive_class_weight": "auto",
+    "monitor": "roc_auc",
+    "eval_every": 1,
+    "output_dir": "artifacts",
+    "resume": true
+  },
+  "models": {
+    "fg_ppgn": {
+      "pair_dim": 72,
+      "message_dim": 48,
+      "pair_layers": 3,
+      "pair_mlp_depth": 2,
+      "group_phi_dim": 48,
+      "group_dim": 72,
+      "group_type_dim": 16,
+      "dropout": 0.1,
+      "lambda_init": 0.1,
+      "pair_token_budget": 1600000,
+      "bucket_size": 4096
+    },
+    "ppgn": {
+      "pair_dim": 72,
+      "message_dim": 48,
+      "pair_layers": 3,
+      "pair_mlp_depth": 2,
+      "dropout": 0.1,
+      "pair_token_budget": 1600000,
+      "bucket_size": 4096
+    },
+    "gin_plus_rwse": {
+      "hidden_dim": 128,
+      "layers": 10,
+      "rwse_dim": 32,
+      "dropout": 0.1,
+      "batch_size": 512
+    }
+  }
+}
+

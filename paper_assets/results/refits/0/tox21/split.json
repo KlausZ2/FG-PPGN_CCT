@@ -1,0 +1,18 @@
+{
+  "method": "original DeepChem scaffold partition",
+  "split_seed": 0,
+  "dataset": "tox21",
+  "hash": "3b4943e4487294b2f1939f86132af8c9bf1790f80dc2b15fe001b24177f1d1de",
+  "eligible": 7815,
+  "counts": {
+    "train": 6258,
+    "valid": 779,
+    "test": 778
+  },
+  "scaffold_counts": [
+    760,
+    779,
+    778
+  ],
+  "scaffold_overlap": 0
+}

@@ -1,15 +1,29 @@
-data/ 
-results/ 
-__pycache__/ 
-*.pyc 
-.env 
-.venv/ 
-env/ 
-venv/ 
-checkpoints/ 
-runs/ 
-wandb/ 
-external/
-*.pt 
-*.pth 
-*.npz 
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# Local credential state
+.aws/
+
+# Alternate manuscript draft
+paper_writing.md
+
+# Regenerable datasets and training outputs
+data/processed/
+artifacts/**/last.pt
+artifacts/downstream/**/*.pt
+artifacts/downstream/**/*.npy
+artifacts/downstream/**/*.log
+artifacts/downstream/**/progress.jsonl
+baseline_comparison/artifacts/logs/
+baseline_comparison/artifacts/runs/**/*.pt
+baseline_comparison/artifacts/runs/**/*.ckpt
+baseline_comparison/vendor/*/.git/
+
+# Editor and operating-system files
+.DS_Store
+.idea/
+.vscode/

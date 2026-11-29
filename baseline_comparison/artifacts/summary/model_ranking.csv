@@ -1,0 +1,9 @@
+model,display,mean_dataset_roc_auc,average_rank,datasets_reported
+ours,CCT-Fusion (ours),0.77364671131489,2.1666666666666665,6
+ours_anchor,GIN+RWSE anchor (Explore 2),0.7660101583905988,2.5,6
+mgssl,MGSSL,0.7081826943928168,3.8333333333333335,6
+attrmasking,AttrMasking,0.7216229460926518,4.166666666666667,6
+dmpnn,D-MPNN (Chemprop),0.7504194217218344,4.5,6
+molclr_scratch,MolCLR backbone (scratch),0.7002599032162928,5.166666666666667,6
+molclr,MolCLR,0.6902600925703669,6.333333333333333,6
+gin_scratch,GIN (shared scratch),0.6763162415824043,7.333333333333333,6

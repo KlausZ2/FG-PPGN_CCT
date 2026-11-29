@@ -1,0 +1,22 @@
+{
+  "dataset": "bbbp",
+  "num_original": 2039,
+  "num_eligible": 2036,
+  "num_removed": 3,
+  "removal_reasons_not_mutually_exclusive": {
+    "over_100_atoms": 3,
+    "unsupported_atom_or_chirality": 0,
+    "parse_or_alignment": 0
+  },
+  "split_counts": {
+    "train": 1631,
+    "valid": 202,
+    "test": 203
+  },
+  "max_atoms": 100,
+  "task_names": [
+    "p_np"
+  ],
+  "edge_direction_nonzero_count": 726,
+  "source_records_sha256": "bb9567ef421208359941bd5dc0cd954e12b626ac4f7b42b86f8aac179e070d72"
+}

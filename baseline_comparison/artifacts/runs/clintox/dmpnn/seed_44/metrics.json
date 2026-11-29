@@ -1,0 +1,33 @@
+{
+  "dataset": "clintox",
+  "model": "dmpnn",
+  "seed": 44,
+  "test_roc_auc": 0.8715046369759158,
+  "test_per_task_roc_auc": [
+    0.8743961352657005,
+    0.8686131386861313
+  ],
+  "split_counts": {
+    "train": 1175,
+    "valid": 146,
+    "test": 147
+  },
+  "max_atoms": 100,
+  "initialization": {
+    "pretrained": false,
+    "mode": "scratch",
+    "implementation": "official Chemprop v1.7.0",
+    "official_commit": "97c03cb658be4081bbc4e8655e6670eff80d26a4"
+  },
+  "selection_rule": "best validation ROC-AUC checkpoint; test evaluated once",
+  "training_seconds": 68.14948773384094,
+  "args": {
+    "dataset": "clintox",
+    "seed": 44,
+    "gpu": 1,
+    "epochs": 30,
+    "batch_size": 64,
+    "workers": 2,
+    "force": false
+  }
+}

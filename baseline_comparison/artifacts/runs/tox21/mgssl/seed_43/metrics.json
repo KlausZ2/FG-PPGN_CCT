@@ -1,0 +1,80 @@
+{
+  "dataset": "tox21",
+  "model": "mgssl",
+  "seed": 43,
+  "best_epoch": 38,
+  "valid_roc_auc": 0.751862962387467,
+  "test_roc_auc": 0.7271684981806726,
+  "valid_per_task_roc_auc": [
+    0.7442764174352732,
+    0.8359933222036727,
+    0.8034461030354387,
+    0.7396825396825396,
+    0.670672268907563,
+    0.7816636705344011,
+    0.7273213330957049,
+    0.7062104776104057,
+    0.7107530910453352,
+    0.785377358490566,
+    0.7899035399035399,
+    0.727055426705164
+  ],
+  "test_per_task_roc_auc": [
+    0.7395620437956204,
+    0.7623684210526316,
+    0.8266498979444571,
+    0.7095203750450776,
+    0.6957053385028332,
+    0.6351484772537404,
+    0.6771984820986636,
+    0.6748604930423112,
+    0.7517224409448818,
+    0.7498277608915908,
+    0.7830978872359045,
+    0.7203603603603603
+  ],
+  "split_counts": {
+    "train": 6258,
+    "valid": 779,
+    "test": 778
+  },
+  "max_atoms": 100,
+  "initialization": {
+    "model": "mgssl",
+    "pretrained": true,
+    "checkpoint": "baseline_comparison/vendor/MGSSL/motif_based_pretrain/saved_model/pretrained.pth",
+    "checkpoint_sha256": "4485e17aaaab59f4b1cc2cfb0ce1717cc75152f89e1abac2aff53885940adf3e",
+    "loaded_tensor_count": 57,
+    "loaded_parameter_count": 1860905
+  },
+  "parameter_count": 1861512,
+  "training_seconds": 180.99645447731018,
+  "selection_rule": "maximum validation macro ROC-AUC; test evaluated once",
+  "pos_weight": [
+    22.280000686645508,
+    27.49740982055664,
+    7.988115310668945,
+    21.99519157409668,
+    6.860681056976318,
+    17.832775115966797,
+    39.09090805053711,
+    5.784122467041016,
+    28.229591369628906,
+    17.91103172302246,
+    5.717299461364746,
+    18.88768196105957
+  ],
+  "args": {
+    "dataset": "tox21",
+    "model": "mgssl",
+    "seed": 43,
+    "device": "cuda:3",
+    "epochs": 100,
+    "min_epochs": 20,
+    "early_stopping_patience": 20,
+    "batch_size": 64,
+    "workers": 2,
+    "amp": "bf16",
+    "force": false
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "dataset": "sider",
+  "num_original": 1427,
+  "num_eligible": 1380,
+  "num_removed": 47,
+  "removal_reasons_not_mutually_exclusive": {
+    "over_100_atoms": 47,
+    "unsupported_atom_or_chirality": 0,
+    "parse_or_alignment": 0
+  },
+  "split_counts": {
+    "train": 1113,
+    "valid": 135,
+    "test": 132
+  },
+  "max_atoms": 100,
+  "task_names": [
+    "Hepatobiliary disorders",
+    "Metabolism and nutrition disorders",
+    "Product issues",
+    "Eye disorders",
+    "Investigations",
+    "Musculoskeletal and connective tissue disorders",
+    "Gastrointestinal disorders",
+    "Social circumstances",
+    "Immune system disorders",
+    "Reproductive system and breast disorders",
+    "Neoplasms benign, malignant and unspecified (incl cysts and polyps)",
+    "General disorders and administration site conditions",
+    "Endocrine disorders",
+    "Surgical and medical procedures",
+    "Vascular disorders",
+    "Blood and lymphatic system disorders",
+    "Skin and subcutaneous tissue disorders",
+    "Congenital, familial and genetic disorders",
+    "Infections and infestations",
+    "Respiratory, thoracic and mediastinal disorders",
+    "Psychiatric disorders",
+    "Renal and urinary disorders",
+    "Pregnancy, puerperium and perinatal conditions",
+    "Ear and labyrinth disorders",
+    "Cardiac disorders",
+    "Nervous system disorders",
+    "Injury, poisoning and procedural complications"
+  ],
+  "edge_direction_nonzero_count": 352,
+  "source_records_sha256": "b8dc6b516d893ad5ad50271b77a5b73cb9d9a6abfc54d5ca821a5592bc8934e0"
+}

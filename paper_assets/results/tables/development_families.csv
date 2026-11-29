@@ -1,0 +1,19 @@
+method,macro_auc,delta
+Explore2 CCT-Fusion (rollback),0.77364671131489,0.0
+Expanded CCT residual / original,0.7730057743668034,-0.0006409369480866456
+Seed-stable logit transfer / large,0.77656439068389,0.0029176793690000036
+Capped median logit transfer / large,0.7790303081461305,0.005383596831240456
+Complementary FG fine-tuning / large,0.7792317714125788,0.0055850600976887765
+AUC-aligned complementary FG / large,0.7793218545878903,0.005675143273000227
+Low-rate complementary GIN update / large,0.7803385826256939,0.006691871310803843
+Post-update capped logit transfer / large,0.7799904630890987,0.00634375177420865
+Validation-CDF rank fusion / large,0.7744303338580698,0.0007836225431797628
+Extended-rate complementary GIN / large,0.7802367642802194,0.006590052965329329
+Partial-encoder complementary GIN / large,0.7802085310545608,0.006561819739670738
+Decay-selected partial-encoder GIN / large,0.7803186177598995,0.006671906445009479
+Schedule-selected partial-encoder GIN / large,0.7803937823510728,0.006747071036182772
+Extended-patience partial-encoder GIN / large,0.780784130843675,0.007137419528784994
+Boundary-safe partial-encoder GIN / large,0.7810758927062645,0.007429181391374495
+Gradient-clipped partial-encoder GIN / large,0.7810089635342736,0.00736225221938358
+Label-smoothed partial-encoder GIN / large,0.7806192917534615,0.006972580438571407
+Smoothed and clipped partial-encoder GIN / large,0.7803414419877731,0.006694730672883065

@@ -1,0 +1,18 @@
+{
+  "method": "original DeepChem scaffold partition",
+  "split_seed": 0,
+  "dataset": "clintox",
+  "hash": "ac157bc03990f92269aaa3dc8659c4aa2221693f2c83db7efce301ef164563b1",
+  "eligible": 1468,
+  "counts": {
+    "train": 1175,
+    "valid": 146,
+    "test": 147
+  },
+  "scaffold_counts": [
+    483,
+    146,
+    147
+  ],
+  "scaffold_overlap": 0
+}

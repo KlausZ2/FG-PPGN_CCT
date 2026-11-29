@@ -1,0 +1,32 @@
+{
+  "dataset": "bace",
+  "model": "dmpnn",
+  "seed": 42,
+  "test_roc_auc": 0.8072463768115942,
+  "test_per_task_roc_auc": [
+    0.8072463768115942
+  ],
+  "split_counts": {
+    "train": 1210,
+    "valid": 151,
+    "test": 152
+  },
+  "max_atoms": 100,
+  "initialization": {
+    "pretrained": false,
+    "mode": "scratch",
+    "implementation": "official Chemprop v1.7.0",
+    "official_commit": "97c03cb658be4081bbc4e8655e6670eff80d26a4"
+  },
+  "selection_rule": "best validation ROC-AUC checkpoint; test evaluated once",
+  "training_seconds": 87.02145552635193,
+  "args": {
+    "dataset": "bace",
+    "seed": 42,
+    "gpu": 0,
+    "epochs": 30,
+    "batch_size": 64,
+    "workers": 2,
+    "force": false
+  }
+}

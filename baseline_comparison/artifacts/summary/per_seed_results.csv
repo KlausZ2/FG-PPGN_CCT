@@ -1,0 +1,145 @@
+dataset,model,seed,test_roc_auc,best_epoch,training_seconds,display,family,initialization
+bace,dmpnn,42,0.8072463768115942,,87.02145552635193,D-MPNN (Chemprop),D-MPNN,Scratch
+bace,dmpnn,43,0.8052536231884059,,92.25712633132935,D-MPNN (Chemprop),D-MPNN,Scratch
+bace,dmpnn,44,0.8123188405797102,,84.50480151176453,D-MPNN (Chemprop),D-MPNN,Scratch
+bbbp,dmpnn,42,0.67601246105919,,79.87508082389832,D-MPNN (Chemprop),D-MPNN,Scratch
+bbbp,dmpnn,43,0.6907126168224299,,77.95820236206055,D-MPNN (Chemprop),D-MPNN,Scratch
+bbbp,dmpnn,44,0.7208917445482865,,80.46286225318909,D-MPNN (Chemprop),D-MPNN,Scratch
+tox21,dmpnn,42,0.728269779165858,,235.56494617462158,D-MPNN (Chemprop),D-MPNN,Scratch
+tox21,dmpnn,43,0.7287517545379232,,281.4181821346283,D-MPNN (Chemprop),D-MPNN,Scratch
+tox21,dmpnn,44,0.7268416923684898,,238.94928789138794,D-MPNN (Chemprop),D-MPNN,Scratch
+clintox,dmpnn,42,0.8734422934518142,,68.63605690002441,D-MPNN (Chemprop),D-MPNN,Scratch
+clintox,dmpnn,43,0.8824758747957733,,75.75081205368042,D-MPNN (Chemprop),D-MPNN,Scratch
+clintox,dmpnn,44,0.8715046369759158,,68.14948773384094,D-MPNN (Chemprop),D-MPNN,Scratch
+hiv,dmpnn,42,0.7749473137896326,,1836.0155880451202,D-MPNN (Chemprop),D-MPNN,Scratch
+hiv,dmpnn,43,0.7521880504529441,,1874.0625457763672,D-MPNN (Chemprop),D-MPNN,Scratch
+hiv,dmpnn,44,0.7838449924509309,,1805.5817461013794,D-MPNN (Chemprop),D-MPNN,Scratch
+sider,dmpnn,42,0.5961675200654439,,61.13597393035889,D-MPNN (Chemprop),D-MPNN,Scratch
+sider,dmpnn,43,0.6392078756259207,,59.22194504737854,D-MPNN (Chemprop),D-MPNN,Scratch
+sider,dmpnn,44,0.6374721443027561,,57.084343910217285,D-MPNN (Chemprop),D-MPNN,Scratch
+bace,gin_scratch,42,0.7083333333333334,18.0,25.686610460281372,GIN (shared scratch),GIN,Scratch
+bace,gin_scratch,43,0.7568840579710145,34.0,34.54749035835266,GIN (shared scratch),GIN,Scratch
+bace,gin_scratch,44,0.8141304347826087,54.0,47.274500608444214,GIN (shared scratch),GIN,Scratch
+bbbp,gin_scratch,42,0.6813668224299065,8.0,22.28043031692505,GIN (shared scratch),GIN,Scratch
+bbbp,gin_scratch,43,0.6969431464174455,15.0,29.615742444992065,GIN (shared scratch),GIN,Scratch
+bbbp,gin_scratch,44,0.7265381619937694,41.0,57.185006618499756,GIN (shared scratch),GIN,Scratch
+tox21,gin_scratch,42,0.6863536490999933,22.0,122.13481998443604,GIN (shared scratch),GIN,Scratch
+tox21,gin_scratch,43,0.721496298513213,48.0,205.99966073036194,GIN (shared scratch),GIN,Scratch
+tox21,gin_scratch,44,0.7346445100391553,63.0,261.3047297000885,GIN (shared scratch),GIN,Scratch
+clintox,gin_scratch,42,0.5121113814544471,42.0,41.03609848022461,GIN (shared scratch),GIN,Scratch
+clintox,gin_scratch,43,0.5987117552334944,61.0,50.378103733062744,GIN (shared scratch),GIN,Scratch
+clintox,gin_scratch,44,0.5147804341949058,1.0,14.229989528656006,GIN (shared scratch),GIN,Scratch
+hiv,gin_scratch,42,0.7406875157272269,93.0,1438.8905498981476,GIN (shared scratch),GIN,Scratch
+hiv,gin_scratch,43,0.751450836688475,76.0,1411.6335718631744,GIN (shared scratch),GIN,Scratch
+hiv,gin_scratch,44,0.7634172905133366,47.0,955.2582244873047,GIN (shared scratch),GIN,Scratch
+sider,gin_scratch,42,0.5972064933132458,32.0,36.89836382865906,GIN (shared scratch),GIN,Scratch
+sider,gin_scratch,43,0.5763959860643938,44.0,43.270689725875854,GIN (shared scratch),GIN,Scratch
+sider,gin_scratch,44,0.5922402407133145,10.0,19.19389009475708,GIN (shared scratch),GIN,Scratch
+bace,attrmasking,42,0.8213768115942028,51.0,48.13212537765503,AttrMasking,GIN,Pretrained
+bace,attrmasking,43,0.8192028985507247,34.0,35.22375798225403,AttrMasking,GIN,Pretrained
+bace,attrmasking,44,0.8166666666666667,18.0,24.65399694442749,AttrMasking,GIN,Pretrained
+bbbp,attrmasking,42,0.7124221183800623,12.0,29.382766008377075,AttrMasking,GIN,Pretrained
+bbbp,attrmasking,43,0.6607281931464174,4.0,22.18634796142578,AttrMasking,GIN,Pretrained
+bbbp,attrmasking,44,0.7410436137071651,29.0,41.30425953865051,AttrMasking,GIN,Pretrained
+tox21,attrmasking,42,0.7603572193574352,78.0,290.1286106109619,AttrMasking,GIN,Pretrained
+tox21,attrmasking,43,0.7557252375633179,94.0,306.54806113243103,AttrMasking,GIN,Pretrained
+tox21,attrmasking,44,0.7466338478520237,69.0,277.6000165939331,AttrMasking,GIN,Pretrained
+clintox,attrmasking,42,0.675358498771701,46.0,41.268797874450684,AttrMasking,GIN,Pretrained
+clintox,attrmasking,43,0.7039232107385075,53.0,44.03619575500488,AttrMasking,GIN,Pretrained
+clintox,attrmasking,44,0.6591802132186138,22.0,29.012896060943604,AttrMasking,GIN,Pretrained
+hiv,attrmasking,42,0.7630850528434826,14.0,520.5815916061401,AttrMasking,GIN,Pretrained
+hiv,attrmasking,43,0.7550936556366381,20.0,647.6340205669403,AttrMasking,GIN,Pretrained
+hiv,attrmasking,44,0.7536192281077001,20.0,602.8826348781586,AttrMasking,GIN,Pretrained
+sider,attrmasking,42,0.6224688695370494,98.0,65.24097323417664,AttrMasking,GIN,Pretrained
+sider,attrmasking,43,0.5996270090336365,22.0,29.414546012878418,AttrMasking,GIN,Pretrained
+sider,attrmasking,44,0.6227006849623878,31.0,34.24839925765991,AttrMasking,GIN,Pretrained
+bace,mgssl,42,0.8048913043478261,14.0,21.802736043930054,MGSSL,GIN,Pretrained
+bace,mgssl,43,0.8646739130434783,62.0,53.849289417266846,MGSSL,GIN,Pretrained
+bace,mgssl,44,0.8389492753623188,67.0,61.57441687583923,MGSSL,GIN,Pretrained
+bbbp,mgssl,42,0.690809968847352,15.0,37.69202709197998,MGSSL,GIN,Pretrained
+bbbp,mgssl,43,0.7161214953271027,29.0,46.13045024871826,MGSSL,GIN,Pretrained
+bbbp,mgssl,44,0.7179711838006231,41.0,54.2988395690918,MGSSL,GIN,Pretrained
+tox21,mgssl,42,0.7223266442811959,84.0,314.0552866458893,MGSSL,GIN,Pretrained
+tox21,mgssl,43,0.7271684981806726,38.0,180.99645447731018,MGSSL,GIN,Pretrained
+tox21,mgssl,44,0.7360040748433644,60.0,249.29622220993042,MGSSL,GIN,Pretrained
+clintox,mgssl,42,0.5805205872327421,19.0,25.992318391799927,MGSSL,GIN,Pretrained
+clintox,mgssl,43,0.5903049590371077,13.0,20.28499150276184,MGSSL,GIN,Pretrained
+clintox,mgssl,44,0.6166966395147926,28.0,32.02924156188965,MGSSL,GIN,Pretrained
+hiv,mgssl,42,0.7536841029189733,16.0,592.5296092033386,MGSSL,GIN,Pretrained
+hiv,mgssl,43,0.740807435832914,37.0,881.4298634529114,MGSSL,GIN,Pretrained
+hiv,mgssl,44,0.7496618646200303,15.0,509.0477888584137,MGSSL,GIN,Pretrained
+sider,mgssl,42,0.6241630476058304,21.0,29.503515243530273,MGSSL,GIN,Pretrained
+sider,mgssl,43,0.6373631550325035,29.0,34.003453493118286,MGSSL,GIN,Pretrained
+sider,mgssl,44,0.635170349241874,10.0,25.14130735397339,MGSSL,GIN,Pretrained
+bace,molclr_scratch,42,0.7891304347826086,27.0,35.58746647834778,MolCLR backbone (scratch),MolCLR GIN,Scratch
+bace,molclr_scratch,43,0.8110507246376811,54.0,54.76274514198303,MolCLR backbone (scratch),MolCLR GIN,Scratch
+bace,molclr_scratch,44,0.7894927536231884,40.0,41.89496970176697,MolCLR backbone (scratch),MolCLR GIN,Scratch
+bbbp,molclr_scratch,42,0.7559384735202492,25.0,40.83209276199341,MolCLR backbone (scratch),MolCLR GIN,Scratch
+bbbp,molclr_scratch,43,0.7246884735202492,66.0,75.5026342868805,MolCLR backbone (scratch),MolCLR GIN,Scratch
+bbbp,molclr_scratch,44,0.7117406542056075,19.0,32.88053798675537,MolCLR backbone (scratch),MolCLR GIN,Scratch
+tox21,molclr_scratch,42,0.7205108881612771,14.0,105.13631987571716,MolCLR backbone (scratch),MolCLR GIN,Scratch
+tox21,molclr_scratch,43,0.745426579372619,47.0,208.464430809021,MolCLR backbone (scratch),MolCLR GIN,Scratch
+tox21,molclr_scratch,44,0.7307100370516171,59.0,263.3445363044739,MolCLR backbone (scratch),MolCLR GIN,Scratch
+clintox,molclr_scratch,42,0.4700659402658768,18.0,26.05056118965149,MolCLR backbone (scratch),MolCLR GIN,Scratch
+clintox,molclr_scratch,43,0.6005365727517425,65.0,61.174479961395264,MolCLR backbone (scratch),MolCLR GIN,Scratch
+clintox,molclr_scratch,44,0.6487035273928323,92.0,73.39069604873657,MolCLR backbone (scratch),MolCLR GIN,Scratch
+hiv,molclr_scratch,42,0.7438270634121792,30.0,617.3367896080017,MolCLR backbone (scratch),MolCLR GIN,Scratch
+hiv,molclr_scratch,43,0.7427871005284348,41.0,785.772946357727,MolCLR backbone (scratch),MolCLR GIN,Scratch
+hiv,molclr_scratch,44,0.7566054353296428,26.0,571.4445376396179,MolCLR backbone (scratch),MolCLR GIN,Scratch
+sider,molclr_scratch,42,0.6262694733950996,81.0,72.31662321090698,MolCLR backbone (scratch),MolCLR GIN,Scratch
+sider,molclr_scratch,43,0.6152931193392258,54.0,56.00855207443237,MolCLR backbone (scratch),MolCLR GIN,Scratch
+sider,molclr_scratch,44,0.6219010066031367,89.0,69.5307548046112,MolCLR backbone (scratch),MolCLR GIN,Scratch
+bace,molclr,42,0.8204710144927535,93.0,70.55835103988647,MolCLR,MolCLR GIN,Pretrained
+bace,molclr,43,0.7668478260869565,7.0,19.9569673538208,MolCLR,MolCLR GIN,Pretrained
+bace,molclr,44,0.8170289855072463,73.0,65.96119332313538,MolCLR,MolCLR GIN,Pretrained
+bbbp,molclr,42,0.715342679127726,34.0,53.92425727844238,MolCLR,MolCLR GIN,Pretrained
+bbbp,molclr,43,0.7197235202492211,59.0,77.19104766845703,MolCLR,MolCLR GIN,Pretrained
+bbbp,molclr,44,0.6971378504672897,22.0,41.14775037765503,MolCLR,MolCLR GIN,Pretrained
+tox21,molclr,42,0.7256661860541719,39.0,184.15200352668762,MolCLR,MolCLR GIN,Pretrained
+tox21,molclr,43,0.71059408434958,31.0,165.25714898109436,MolCLR,MolCLR GIN,Pretrained
+tox21,molclr,44,0.7425280932454527,61.0,278.877432346344,MolCLR,MolCLR GIN,Pretrained
+clintox,molclr,42,0.5955572598939785,18.0,29.015095233917236,MolCLR,MolCLR GIN,Pretrained
+clintox,molclr,43,0.6376062272999754,18.0,27.2326819896698,MolCLR,MolCLR GIN,Pretrained
+clintox,molclr,44,0.5079239982603994,22.0,32.24312114715576,MolCLR,MolCLR GIN,Pretrained
+hiv,molclr,42,0.730706624308002,14.0,500.03114795684814,MolCLR,MolCLR GIN,Pretrained
+hiv,molclr,43,0.7011296080775038,7.0,416.15989542007446,MolCLR,MolCLR GIN,Pretrained
+hiv,molclr,44,0.7485098452440866,26.0,687.2423405647278,MolCLR,MolCLR GIN,Pretrained
+sider,molclr,42,0.6064473813079042,92.0,73.51146030426025,MolCLR,MolCLR GIN,Pretrained
+sider,molclr,43,0.5871800416037898,13.0,26.49319314956665,MolCLR,MolCLR GIN,Pretrained
+sider,molclr,44,0.5942804406905677,71.0,60.45557975769043,MolCLR,MolCLR GIN,Pretrained
+bace,ours,42,0.8358695652173912,,,CCT-Fusion (ours),GIN+RWSE / FG-PPGN fusion,Explore 2
+bace,ours_anchor,42,0.7989130434782609,,,GIN+RWSE anchor (Explore 2),GIN+RWSE,Explore 2 mixed
+bace,ours,43,0.8132246376811594,,,CCT-Fusion (ours),GIN+RWSE / FG-PPGN fusion,Explore 2
+bace,ours_anchor,43,0.8005434782608696,,,GIN+RWSE anchor (Explore 2),GIN+RWSE,Explore 2 mixed
+bace,ours,44,0.8386775362318841,,,CCT-Fusion (ours),GIN+RWSE / FG-PPGN fusion,Explore 2
+bace,ours_anchor,44,0.8386775362318841,,,GIN+RWSE anchor (Explore 2),GIN+RWSE,Explore 2 mixed
+bbbp,ours,42,0.7421144859813084,,,CCT-Fusion (ours),GIN+RWSE / FG-PPGN fusion,Explore 2
+bbbp,ours_anchor,42,0.7343263239875389,,,GIN+RWSE anchor (Explore 2),GIN+RWSE,Explore 2 mixed
+bbbp,ours,43,0.7412383177570093,,,CCT-Fusion (ours),GIN+RWSE / FG-PPGN fusion,Explore 2
+bbbp,ours_anchor,43,0.7314057632398754,,,GIN+RWSE anchor (Explore 2),GIN+RWSE,Explore 2 mixed
+bbbp,ours,44,0.746690031152648,,,CCT-Fusion (ours),GIN+RWSE / FG-PPGN fusion,Explore 2
+bbbp,ours_anchor,44,0.7321845794392523,,,GIN+RWSE anchor (Explore 2),GIN+RWSE,Explore 2 mixed
+tox21,ours,42,0.7701019051043083,,,CCT-Fusion (ours),GIN+RWSE / FG-PPGN fusion,Explore 2
+tox21,ours_anchor,42,0.7542573011115077,,,GIN+RWSE anchor (Explore 2),GIN+RWSE,Explore 2 mixed
+tox21,ours,43,0.7788073005681512,,,CCT-Fusion (ours),GIN+RWSE / FG-PPGN fusion,Explore 2
+tox21,ours_anchor,43,0.7675818712353176,,,GIN+RWSE anchor (Explore 2),GIN+RWSE,Explore 2 mixed
+tox21,ours,44,0.7740580681801968,,,CCT-Fusion (ours),GIN+RWSE / FG-PPGN fusion,Explore 2
+tox21,ours_anchor,44,0.7661599097946433,,,GIN+RWSE anchor (Explore 2),GIN+RWSE,Explore 2 mixed
+clintox,ours,42,0.917986059687107,,,CCT-Fusion (ours),GIN+RWSE / FG-PPGN fusion,Explore 2
+clintox,ours_anchor,42,0.8927101331734781,,,GIN+RWSE anchor (Explore 2),GIN+RWSE,Explore 2 mixed
+clintox,ours,43,0.8818476203909399,,,CCT-Fusion (ours),GIN+RWSE / FG-PPGN fusion,Explore 2
+clintox,ours_anchor,43,0.8679566745418856,,,GIN+RWSE anchor (Explore 2),GIN+RWSE,Explore 2 mixed
+clintox,ours,44,0.885975057888736,,,CCT-Fusion (ours),GIN+RWSE / FG-PPGN fusion,Explore 2
+clintox,ours_anchor,44,0.8820621319510562,,,GIN+RWSE anchor (Explore 2),GIN+RWSE,Explore 2 mixed
+hiv,ours,42,0.7968317501258178,,,CCT-Fusion (ours),GIN+RWSE / FG-PPGN fusion,Explore 2
+hiv,ours_anchor,42,0.7917027082284851,,,GIN+RWSE anchor (Explore 2),GIN+RWSE,Explore 2 mixed
+hiv,ours,43,0.7821720086814293,,,CCT-Fusion (ours),GIN+RWSE / FG-PPGN fusion,Explore 2
+hiv,ours_anchor,43,0.8020522065299447,,,GIN+RWSE anchor (Explore 2),GIN+RWSE,Explore 2 mixed
+hiv,ours,44,0.7789498930548566,,,CCT-Fusion (ours),GIN+RWSE / FG-PPGN fusion,Explore 2
+hiv,ours_anchor,44,0.7789793816054353,,,GIN+RWSE anchor (Explore 2),GIN+RWSE,Explore 2 mixed
+sider,ours,42,0.5925966409710391,,,CCT-Fusion (ours),GIN+RWSE / FG-PPGN fusion,Explore 2
+sider,ours_anchor,42,0.5992242993419267,,,GIN+RWSE anchor (Explore 2),GIN+RWSE,Explore 2 mixed
+sider,ours,43,0.6335634228679816,,,CCT-Fusion (ours),GIN+RWSE / FG-PPGN fusion,Explore 2
+sider,ours_anchor,43,0.6337157249409188,,,GIN+RWSE anchor (Explore 2),GIN+RWSE,Explore 2 mixed
+sider,ours,44,0.6149365021260578,,,CCT-Fusion (ours),GIN+RWSE / FG-PPGN fusion,Explore 2
+sider,ours_anchor,44,0.6157297839384962,,,GIN+RWSE anchor (Explore 2),GIN+RWSE,Explore 2 mixed

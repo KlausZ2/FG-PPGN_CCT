@@ -1,0 +1,11 @@
+{
+  "dataset": "tox21",
+  "split": 12011,
+  "seed": 42,
+  "fixed": "pretrained",
+  "alternative": "scratch",
+  "fixed_validation": 0.8225152422766281,
+  "alternative_validation": 0.8007751073128381,
+  "selected": "pretrained",
+  "test_auc": 0.8398581734177498
+}

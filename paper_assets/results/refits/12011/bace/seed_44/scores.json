@@ -1,0 +1,20 @@
+{
+  "gin": 0.8321783937455579,
+  "teacher": 0.752132196162047,
+  "frozen": 0.8329779673063256,
+  "adapted": 0.826137171286425,
+  "adapted_gin": 0.8245380241648899,
+  "shuffled": 0.8276474769012083,
+  "shuffled_gin": 0.8268479033404407,
+  "compact": 0.7473347547974414,
+  "cct": 0.8303127221037669,
+  "fg_scratch": 0.7389836531627576,
+  "adapted_fg_scratch": 0.8206289978678039,
+  "adapted_fg_scratch_gin": 0.8264925373134328,
+  "pair_width": 0.6292643923240938,
+  "adapted_pair_width": 0.8263148542999289,
+  "adapted_pair_width_gin": 0.8321783937455579,
+  "pair_capacity": 0.6205579246624022,
+  "adapted_pair_capacity": 0.8154761904761905,
+  "adapted_pair_capacity_gin": 0.8265813788201848
+}

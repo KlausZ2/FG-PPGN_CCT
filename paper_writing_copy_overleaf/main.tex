@@ -1,32 +1,45 @@
-% Overleaf entry point. Compile with pdfLaTeX.
-\documentclass[11pt]{article}
+% ICML 2026 camera-ready entry point. Compile with pdfLaTeX.
+\documentclass{article}
 
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
-\usepackage{lmodern}
-\usepackage[margin=1in]{geometry}
 \usepackage{microtype}
 \usepackage{amsmath,amssymb}
 \usepackage{booktabs}
 \usepackage{array}
 \usepackage{graphicx}
-\usepackage{cite}
-\usepackage[hidelinks]{hyperref}
-\usepackage[nameinlink,noabbrev]{cleveref}
-\usepackage{url}
+\usepackage{hyperref}
+\newcommand{\theHalgorithm}{\arabic{algorithm}}
+\usepackage[accepted]{icml2026}
+\usepackage[capitalize,nameinlink,noabbrev]{cleveref}
 
 \graphicspath{{figures/}}
 \setlength{\emergencystretch}{3em}
 \newcommand{\datasetmean}{six-dataset mean}
 
-\title{Higher-order Graph Neural Network Pretraining\\
-for Molecular Property Prediction}
-\author{Anonymous Authors}
-\date{}
+\icmltitlerunning{Higher-Order Graph Neural Network Pretraining for Molecular Property Prediction}
 
 \begin{document}
 
-\maketitle
+\twocolumn[
+  \icmltitle{Higher-Order Graph Neural Network Pretraining for Molecular Property Prediction}
+
+  \begin{icmlauthorlist}
+    \icmlauthor{Hanzhe Zhang}{ucsb}
+    \icmlauthor{Peng Li}{ucsb}
+  \end{icmlauthorlist}
+
+  \icmlaffiliation{ucsb}{University of California, Santa Barbara, California, USA}
+
+  \icmlcorrespondingauthor{Hanzhe Zhang}{hanzhezhang@ucsb.edu}
+  \icmlcorrespondingauthor{Peng Li}{lip@ucsb.edu}
+
+  \icmlkeywords{Graph Neural Networks, Molecular Property Prediction, Functional Groups, Higher-Order Learning, Pretraining}
+
+  \vskip 0.3in
+]
+
+\printAffiliationsAndNotice{}
 
 \begin{abstract}
 Molecular assays label only a fraction of the compounds available for pretraining. Computed properties offer a source of supervision for these larger collections. A functional group can recur in different chemical environments, so we ask how a pretrained encoder can preserve the context of each occurrence. Generic order-$k$ graph networks can encode joint atom interactions at a cost of $O(n^k)$ tuple states. We introduce a functional-group-aware Provably Powerful Graph Network (FG-PPGN) that combines an order-2 pair backbone with explicit functional-group instances. Each instance reads the ordered atom pairs in its matched core, exchanges information with other instances in the molecule, and writes its contextualized state back to the same pairs. We pretrain this encoder on ZINC-250K with labels derived from the quantitative estimate of drug-likeness (QED) and evaluate transfer on six MoleculeNet datasets. Across all six downstream datasets, matched-capacity scratch controls separate functional-group propagation from parameter count, and QED initialization raises FG-PPGN's two-assignment mean ROC-AUC from 0.6817 to 0.7455.
@@ -206,7 +219,7 @@ The compact PPGN and FG-PPGN both have three pair layers, 72 pair channels, and 
 
 For each assignment, we initialize a new assay head and fit FG-PPGN and GIN+RWSE on the eligible training molecules. Both encoders use up to 20 epochs, two warm-up epochs, a peak learning rate of $3\times10^{-4}$ with cosine decay, gradient clipping at 5, and early stopping after six epochs without validation improvement. \Cref{tab:additional-splits} reports the two additional assignments, and \Cref{tab:public-baselines} gives the original assignment alongside public baselines.
 
-\begin{table}[t]
+\begin{table*}[t]
   \centering
   \caption{\textbf{Test ROC-AUC of the individual encoders on scaffold splits A and B.} The $\pm$ values in the last row are sample standard deviations of the six-dataset means across training seeds.}
   \label{tab:additional-splits}
@@ -228,7 +241,7 @@ For each assignment, we initialize a new assay head and fit FG-PPGN and GIN+RWSE
       & $0.7473\pm0.0183$ \\
     \bottomrule
   \end{tabular}}
-\end{table}
+\end{table*}
 
 GIN+RWSE has the higher six-dataset mean on both splits. On BBBP and ClinTox, FG-PPGN scores higher on A and the ordering reverses on B. \Cref{app:complementary} reports what happens when the two encoders are evaluated together.
 
@@ -237,7 +250,7 @@ GIN+RWSE has the higher six-dataset mean on both splits. On BBBP and ClinTox, FG
 
 We reproduce Chemprop D-MPNN, AttrMasking, MGSSL, and MolCLR on the original scaffold assignment (\Cref{tab:public-baselines}). D-MPNN trains from scratch for 30 epochs. The public GIN-based baselines use up to 100 epochs. AttrMasking and MGSSL use their public pretrained weights and share the five-layer GIN row as their randomly initialized control. The first MolCLR row uses random initialization and the second uses the public pretrained checkpoint. The PPGN and FG-PPGN rows reuse the strongest complete configurations by equal-dataset mean from the two additional scaffold assignments in \Cref{tab:capacity}: matched-capacity scratch PPGN and QED-pretrained FG-PPGN, respectively. Each of these two rows averages the two assignments and three training seeds and is included as a cross-split reference rather than a like-for-like comparison with the original-assignment rows. GIN+RWSE uses the common-eligibility, 20-epoch Explore6 protocol. We also include our cross-model contrastive coordinate transfer (CCT) reference, which aligns a compact FG-PPGN with GIN+RWSE and fits a ridge correction to their combined predictions~\cite{hu,wang,yang,zhang}.
 
-\begin{table}[t]
+\begin{table*}[t]
   \centering
   \caption{\textbf{Test ROC-AUC comparison.} Unless noted below, rows use the original scaffold assignment, the eligible cohorts in \Cref{tab:cohorts}, and three training seeds. PPGN and FG-PPGN instead report the best complete PPGN and FG-PPGN configurations from \Cref{tab:capacity}, averaged over two additional scaffold assignments and three training seeds. Bold marks the highest displayed value in each column.}
   \label{tab:public-baselines}
@@ -258,11 +271,11 @@ We reproduce Chemprop D-MPNN, AttrMasking, MGSSL, and MolCLR on the original sca
     CCT (Ours)   & 0.8196 & 0.7363 & 0.7683 & \textbf{0.8886} & \textbf{0.7716} & 0.5998 & \textbf{0.7640} \\
     \bottomrule
   \end{tabular}}
-\end{table}
+\end{table*}
 
 Among the original-assignment individual encoders, D-MPNN has the highest mean (0.7504). The CCT result (0.7640) uses both an atom encoder and a pair encoder. The cross-split FG-PPGN reference has a mean of 0.7455.
 
-\begin{table}[t]
+\begin{table*}[t]
   \centering
   \caption{\textbf{Coverage of downstream chemical types by the ZINC-250K pretraining set.} The second column is the percentage of downstream molecules for which every constituent element is represented in ZINC-250K. The ratio columns give the number of downstream-observed types also found in ZINC-250K over the total number of types observed in that downstream dataset.}
   \label{tab:chemical-coverage}
@@ -284,7 +297,7 @@ Among the original-assignment individual encoders, D-MPNN has the highest mean (
 
   \vspace{0.35em}
   \parbox{0.96\linewidth}{\footnotesize\textsuperscript{1}Type coverage records presence only. It does not measure source frequency, local chemical context, motif co-occurrence, or scaffold similarity.}
-\end{table}
+\end{table*}
 
 The high values in \Cref{tab:chemical-coverage} show that most downstream chemical types occur somewhere in the source collection, but they do not establish distributional or task alignment. ClinTox and HIV each contain one downstream bond type absent from ZINC-250K, and 4.59\% of HIV molecules contain at least one element not represented in the source. HIV is also strongly imbalanced: the original eligible test set contains 128 actives among 4,102 molecules. ClinTox is small, with 1,478 molecules and two endpoints, making its ROC-AUC sensitive to which labeled scaffolds enter each partition. SIDER has the lowest molecule-level element coverage (93.76\%) and distributes 27 adverse-event endpoints over only 1,427 molecules. Its complete bond- and fragment-type coverage illustrates why binary type presence alone is insufficient: the relevant frequencies, arrangements, and biological contexts may still differ substantially.
 
@@ -312,7 +325,7 @@ Remapping the cores gives the largest decrease in mean ROC-AUC ($-0.0046$). Supp
 
 Every downstream dataset has three pair-encoder controls trained from scratch on each additional split. All use four layers and the same labels, seeds, and checkpoint budget. The same-width PPGN uses 128 pair channels and 96 product channels. Widening it to 177 and 133, respectively, brings its one-endpoint parameter count within 165 of FG-PPGN, and the totals remain within 0.2\% for the multi-endpoint tasks. A fourth condition initializes the same FG-PPGN from QED pretraining.
 
-\begin{table}[t]
+\begin{table*}[t]
   \centering
   \caption{\textbf{Pair-encoder controls on measured endpoints.} Each test ROC-AUC averages two additional scaffold assignments and three training seeds. Parameter counts use a one-endpoint head. The first three rows use random initialization.}
   \label{tab:capacity}
@@ -327,7 +340,7 @@ Every downstream dataset has three pair-encoder controls trained from scratch on
     FG-PPGN, QED pretrained & 1,229,837 & \textbf{0.7628} & \textbf{0.8401} & \textbf{0.7857} & \textbf{0.8493} & \textbf{0.6975} & \textbf{0.5373} & \textbf{0.7455} \\
     \bottomrule
   \end{tabular}}
-\end{table}
+\end{table*}
 
 After averaging the two assignments and three training seeds, randomly initialized FG-PPGN has a higher mean than capacity-matched PPGN on five of six datasets. Its equal-dataset mean is 0.6817 versus 0.6761. At fixed FG-PPGN architecture, QED initialization improves all six two-assignment dataset means and raises the equal-dataset mean to 0.7455. The per-assignment signs are mixed, including lower QED-initialized results on BACE A and SIDER B.
 
@@ -360,166 +373,169 @@ FG-PPGN lets a matched group pool the current states of its atom pairs and retur
 
 The 29 SMARTS rules specify which atom sets receive this additional computation. Their inputs are two-dimensional bond graphs, and the assays evaluated here provide no direct measurements of functional-group interactions or conformations. The dense pair tensor also limits the molecular sizes we can evaluate. Our downstream results cover molecules with at most 100 atoms and scaffold partitions of existing benchmark collections. Testing prospective performance would require compounds collected at a later date~\cite{sheridan}.
 
-\clearpage
+\section*{Impact Statement}
+
+This work develops machine-learning methods for molecular property prediction. Better molecular representations may help prioritize compounds for experimental study and thereby reduce some discovery costs. However, prediction errors or dataset shift could also lead to misplaced confidence in candidate molecules. The reported models should therefore support, rather than replace, experimental validation and domain-expert judgment, particularly for toxicity and clinical endpoints. The study uses public molecular benchmarks and computed descriptors and does not involve human-subject data.
+
 \begin{thebibliography}{99}
 
-\bibitem{bemis}
+\bibitem[Bemis and Murcko(1996)]{bemis}
 G.~W. Bemis and M.~A. Murcko.
 The properties of known drugs. 1. Molecular frameworks.
 \emph{Journal of Medicinal Chemistry}, 1996.
 \href{https://doi.org/10.1021/jm9602928}{doi:10.1021/jm9602928}.
 
-\bibitem{bickerton}
+\bibitem[Bickerton et al.(2012)]{bickerton}
 G.~R. Bickerton, G.~V. Paolini, J.~Besnard, S.~Muresan, and A.~L. Hopkins.
 Quantifying the chemical beauty of drugs.
 \emph{Nature Chemistry}, 2012.
 \href{https://doi.org/10.1038/nchem.1243}{doi:10.1038/nchem.1243}.
 
-\bibitem{bouritsas}
+\bibitem[Bouritsas et al.(2023)]{bouritsas}
 G.~Bouritsas, F.~Frasca, S.~Zafeiriou, and M.~M. Bronstein.
 Improving graph neural network expressivity via subgraph isomorphism counting.
 \emph{IEEE Transactions on Pattern Analysis and Machine Intelligence}, 2023.
 \href{https://doi.org/10.1109/TPAMI.2022.3154319}{doi:10.1109/TPAMI.2022.3154319}.
 
-\bibitem{chen}
+\bibitem[Chen et al.(2021)]{chen}
 F.~Chen, J.~Park, and J.~Park.
 A molecular hyper-message passing network with functional group information.
 \emph{arXiv:2106.01028}, 2021.
 \url{https://arxiv.org/abs/2106.01028}.
 
-\bibitem{dwivedi}
+\bibitem[Dwivedi et al.(2022)]{dwivedi}
 V.~P. Dwivedi, A.~T. Luu, T.~Laurent, Y.~Bengio, and X.~Bresson.
 Graph neural networks with learnable structural and positional representations.
 In \emph{International Conference on Learning Representations (ICLR)}, 2022.
 \url{https://arxiv.org/abs/2110.07875}.
 
-\bibitem{ertl}
+\bibitem[Ertl(2017)]{ertl}
 P.~Ertl.
 An algorithm to identify functional groups in organic molecules.
 \emph{Journal of Cheminformatics}, 2017.
 \href{https://doi.org/10.1186/s13321-017-0225-z}{doi:10.1186/s13321-017-0225-z}.
 
-\bibitem{fang}
+\bibitem[Fang et al.(2023)]{fang}
 Y.~Fang et al.
 Knowledge graph-enhanced molecular contrastive learning with functional prompt.
 \emph{Nature Machine Intelligence}, 2023.
 \href{https://doi.org/10.1038/s42256-023-00654-0}{doi:10.1038/s42256-023-00654-0}.
 
-\bibitem{gilmer}
+\bibitem[Gilmer et al.(2017)]{gilmer}
 J.~Gilmer, S.~S. Schoenholz, P.~F. Riley, O.~Vinyals, and G.~E. Dahl.
 Neural message passing for quantum chemistry.
 In \emph{International Conference on Machine Learning (ICML)}, 2017.
 \url{https://proceedings.mlr.press/v70/gilmer17a.html}.
 
-\bibitem{gomez}
+\bibitem[G\'omez-Bombarelli et al.(2018)]{gomez}
 R.~G\'omez-Bombarelli et al.
 Automatic chemical design using a data-driven continuous representation of molecules.
 \emph{ACS Central Science}, 2018.
 \href{https://doi.org/10.1021/acscentsci.7b00572}{doi:10.1021/acscentsci.7b00572}.
 
-\bibitem{hu}
+\bibitem[Hu et al.(2020)]{hu}
 W.~Hu et al.
 Strategies for pre-training graph neural networks.
 In \emph{International Conference on Learning Representations (ICLR)}, 2020.
 \url{https://arxiv.org/abs/1905.12265}.
 
-\bibitem{kuhn}
+\bibitem[Kuhn et al.(2010)]{kuhn}
 B.~Kuhn, P.~Mohr, and M.~Stahl.
 Intramolecular hydrogen bonding in medicinal chemistry.
 \emph{Journal of Medicinal Chemistry}, 2010.
 \href{https://doi.org/10.1021/jm100087s}{doi:10.1021/jm100087s}.
 
-\bibitem{liu}
+\bibitem[Liu et al.(2022)]{liu}
 S.~Liu, H.~Wang, W.~Liu, J.~Lasenby, H.~Guo, and J.~Tang.
 Pre-training molecular graph representation with 3D geometry.
 In \emph{International Conference on Learning Representations (ICLR)}, 2022.
 \url{https://arxiv.org/abs/2110.07728}.
 
-\bibitem{luo}
+\bibitem[Luo et al.(2025)]{luo}
 Y.~Luo, L.~Shi, and X.-M. Wu.
 Can classic GNNs be strong baselines for graph-level tasks? Simple architectures meet excellence.
 In \emph{International Conference on Machine Learning (ICML)}, 2025.
 \url{https://proceedings.mlr.press/v267/luo25h.html}.
 
-\bibitem{maron}
+\bibitem[Maron et al.(2019)]{maron}
 H.~Maron, H.~Ben-Hamu, H.~Serviansky, and Y.~Lipman.
 Provably powerful graph networks.
 In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2019.
 \url{https://proceedings.neurips.cc/paper/2019/hash/bb04af0f7ecaee4aae62035497da1387-Abstract.html}.
 
-\bibitem{modelli}
+\bibitem[Modelli et al.(1999)]{modelli}
 A.~Modelli, F.~Scagnolari, and G.~Distefano.
 Effect of intramolecular hydrogen bonding on the empty level structure of gas-phase salicylaldehyde: Electron affinities and anion yield upon electron impact.
 \emph{Chemical Physics}, 1999.
 \href{https://doi.org/10.1016/S0301-0104(99)00252-9}{doi:10.1016/S0301-0104(99)00252-9}.
 
-\bibitem{morris}
+\bibitem[Morris et al.(2019)]{morris}
 C.~Morris et al.
 Weisfeiler and Leman go neural: Higher-order graph neural networks.
 In \emph{AAAI Conference on Artificial Intelligence}, 2019.
 \url{https://arxiv.org/abs/1810.02244}.
 
-\bibitem{papadatos}
+\bibitem[Papadatos et al.(2010)]{papadatos}
 G.~Papadatos et al.
 Lead optimization using matched molecular pairs: Inclusion of contextual information for enhanced prediction of hERG inhibition, solubility, and lipophilicity.
 \emph{Journal of Chemical Information and Modeling}, 2010.
 \href{https://doi.org/10.1021/ci100258p}{doi:10.1021/ci100258p}.
 
-\bibitem{rong}
+\bibitem[Rong et al.(2020)]{rong}
 Y.~Rong et al.
 Self-supervised graph transformer on large-scale molecular data.
 In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2020.
 \url{https://proceedings.neurips.cc/paper/2020/hash/94aef38441efa3380a3bed3faf1f9d5d-Abstract.html}.
 
-\bibitem{stark}
+\bibitem[St\"ark et al.(2022)]{stark}
 H.~St\"ark et al.
 3D Infomax improves GNNs for molecular property prediction.
 In \emph{International Conference on Machine Learning (ICML)}, 2022.
 \url{https://proceedings.mlr.press/v162/stark22a.html}.
 
-\bibitem{tian}
+\bibitem[Tian et al.(2020)]{tian}
 Y.~Tian, D.~Krishnan, and P.~Isola.
 Contrastive representation distillation.
 In \emph{International Conference on Learning Representations (ICLR)}, 2020.
 \url{https://arxiv.org/abs/1910.10699}.
 
-\bibitem{wang}
+\bibitem[Wang et al.(2022)]{wang}
 Y.~Wang, J.~Wang, Z.~Cao, and A.~Barati Farimani.
 Molecular contrastive learning of representations via graph neural networks.
 \emph{Nature Machine Intelligence}, 2022.
 \href{https://doi.org/10.1038/s42256-022-00447-x}{doi:10.1038/s42256-022-00447-x}.
 
-\bibitem{wu}
+\bibitem[Wu et al.(2018)]{wu}
 Z.~Wu et al.
 MoleculeNet: A benchmark for molecular machine learning.
 \emph{Chemical Science}, 2018.
 \href{https://doi.org/10.1039/C7SC02664A}{doi:10.1039/C7SC02664A}.
 
-\bibitem{xu}
+\bibitem[Xu et al.(2019)]{xu}
 K.~Xu, W.~Hu, J.~Leskovec, and S.~Jegelka.
 How powerful are graph neural networks?
 In \emph{International Conference on Learning Representations (ICLR)}, 2019.
 \url{https://arxiv.org/abs/1810.00826}.
 
-\bibitem{yang}
+\bibitem[Yang et al.(2019)]{yang}
 K.~Yang et al.
 Analyzing learned molecular representations for property prediction.
 \emph{Journal of Chemical Information and Modeling}, 2019.
 \href{https://doi.org/10.1021/acs.jcim.9b00237}{doi:10.1021/acs.jcim.9b00237}.
 
-\bibitem{zhang}
+\bibitem[Zhang et al.(2021)]{zhang}
 Z.~Zhang, Q.~Liu, H.~Wang, C.~Lu, and C.-K. Lee.
 Motif-based graph self-supervised learning for molecular property prediction.
 In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2021.
 \url{https://proceedings.neurips.cc/paper/2021/hash/85267d349a5e647ff0a9edcb5ffd1e02-Abstract.html}.
 
-\bibitem{saito}
+\bibitem[Saito and Rehmsmeier(2015)]{saito}
 T.~Saito and M.~Rehmsmeier.
 The precision--recall plot is more informative than the ROC plot when evaluating binary classifiers on imbalanced datasets.
 \emph{PLOS ONE}, 2015.
 \href{https://doi.org/10.1371/journal.pone.0118432}{doi:10.1371/journal.pone.0118432}.
 
-\bibitem{sheridan}
+\bibitem[Sheridan(2013)]{sheridan}
 R.~P. Sheridan.
 Time-split cross-validation as a method for estimating the goodness of prospective prediction.
 \emph{Journal of Chemical Information and Modeling}, 2013.
@@ -534,7 +550,7 @@ Time-split cross-validation as a method for estimating the goodness of prospecti
 \label{app:cohorts}
 \setcounter{table}{0}
 
-\begin{table}[t]
+\begin{table*}[t]
   \centering
   \caption{\textbf{Cohorts on the original scaffold assignment.} The last column counts molecules matched by at least one of the 29 rules before eligibility filtering. An otherwise eligible molecule with zero matches receives the pair-only update.}
   \label{tab:cohorts}
@@ -551,7 +567,7 @@ Time-split cross-validation as a method for estimating the goodness of prospecti
     SIDER & Adverse drug reaction categories & 27 & 1,141 / 143 / 143 & 1,113 / 135 / 132 & 1,358 / 1,427 \\
     \bottomrule
   \end{tabular}}
-\end{table}
+\end{table*}
 
 We checked for source exposure by matching stored SMILES strings in each downstream test set against the ZINC training partition. BACE and BBBP each have zero exact matches across all three assignments. The largest count is 13 of 4,102 HIV test molecules on the original assignment. The reported scores include these molecules.
 
@@ -561,7 +577,7 @@ The HIV test set on the original assignment contains 128 actives among 4,102 mol
 \label{app:complementary}
 \setcounter{table}{0}
 
-\begin{table}[t]
+\begin{table*}[t]
   \centering
   \caption{\textbf{Six-dataset mean test ROC-AUC.} FG-PPGN + GIN averages the logits of the independently fitted encoders as in \Cref{eq:logit-average}. The development fits used the full original training and validation partitions and were scored on the eligible test molecules. The original refit applies eligibility to training and validation as well and uses the same 20-epoch budget as A and B. For comparison, averaging two GIN+RWSE models on the development assignment gives 0.7774 across the three distinct pairs of training seeds.}
   \label{tab:complementary}
@@ -576,7 +592,7 @@ The HIV test set on the original assignment contains 128 actives among 4,102 mol
     B                     & 0.7473 & 0.7903 & 0.8017 & 0.7950 \\
     \bottomrule
   \end{tabular}}
-\end{table}
+\end{table*}
 
 For paired 95\% intervals, we resample whole test scaffolds within each dataset 2,000 times. Each draw uses the same molecules across methods and training seeds and omits endpoints with only one observed class. Conditional on the fitted checkpoints, the mean differences between FG-PPGN + GIN and GIN+RWSE are $+0.0106$ [$-0.0027$, 0.0267] on the original refit, $+0.0163$ [0.0039, 0.0304] on A, and $+0.0114$ [0.0019, 0.0233] on B. The corresponding intervals against CCT include zero on all three assignments.
 
